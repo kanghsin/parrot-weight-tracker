@@ -3,6 +3,8 @@
 
   const STORAGE_KEY = "parrot_weight_tracker_v1";
   const SYNC_CONFIG_KEY = "parrot_weight_tracker_sync_v1";
+  const DEFAULT_CLOUD_URL =
+    "https://script.google.com/macros/s/AKfycbz_T4k-Ld--jXWKJKOfphpTYOzdNMgnIscwtvjNdZ3C_BOWNPsk7MJu2JufseH_fY2O/exec";
 
   const PALETTE = [
     "#d99b16", // Warm Honey Gold
@@ -372,9 +374,14 @@
       redirect: "follow",
     });
     if (!res.ok) {
-      throw new Error(`雲端伺服器回應錯誤 (${res.status})`);
+      throw new Error(`雲端伺服器回應錯誤 (${res.status})，請確認部署權限已設為「所有人」`);
     }
-    const data = await res.json();
+    let data;
+    try {
+      data = await res.json();
+    } catch (_) {
+      throw new Error("雲端回傳非 JSON 格式，請確認網址結尾為 /exec 且權限設為「所有人」");
+    }
     if (!data || !data.ok) {
       if (data && data.error === "INVALID_PASSCODE") {
         throw new Error("同步密碼錯誤，請確認與 Apps Script 內的 SYNC_PASSCODE 一致");
@@ -1161,15 +1168,18 @@
 
   // Sync Modal Logic
   function openSyncModal() {
-    els.syncUrlInput.value = syncConfig.url || "";
+    els.syncUrlInput.value = syncConfig.url || DEFAULT_CLOUD_URL || "";
     els.syncTokenInput.value = syncConfig.token || "";
-    if (isCloudConfigured()) {
+    if (isCloudConfigured() || DEFAULT_CLOUD_URL) {
       els.syncGuideDetails.open = false;
     } else {
       els.syncGuideDetails.open = true;
     }
     renderSyncStatusUI();
     els.syncModal.classList.remove("hidden");
+    if (!isCloudConfigured() && DEFAULT_CLOUD_URL) {
+      setTimeout(() => els.syncTokenInput.focus(), 40);
+    }
   }
 
   function closeSyncModal() {
