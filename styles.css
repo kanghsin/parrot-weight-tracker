@@ -526,7 +526,7 @@ select {
 /* Quick Weight Record Form */
 .weight-form {
   display: grid;
-  grid-template-columns: 1.25fr 1fr 0.9fr 1.4fr auto;
+  grid-template-columns: 1.5fr 1fr 0.85fr 1.25fr auto;
   gap: 12px;
   align-items: end;
 }
@@ -576,6 +576,14 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.parrot-select-wrap select {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mini-avatar {
@@ -1281,7 +1289,7 @@ select {
 }
 
 /* Responsive */
-@media (max-width: 860px) {
+@media (max-width: 940px) {
   .weight-form {
     grid-template-columns: 1fr 1fr;
   }
