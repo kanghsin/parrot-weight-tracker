@@ -16,12 +16,13 @@
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">
           <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <circle cx="18" cy="18" r="17" fill="#E8F3EC" stroke="#2D6A4F" stroke-width="1.5"/>
-            <path d="M23.5 11.5C22.2 9.4 19.8 8.3 17.2 8.7C13.6 9.3 11.2 12.6 11.4 16.5L11.8 24.5C11.9 25.8 13 26.8 14.3 26.7C17.8 26.5 21.4 24.5 22.8 20.8C23.7 18.4 23.6 15.8 23.1 14.1L25.6 13.6C26.2 13.5 26.4 12.7 25.9 12.3L23.5 11.5Z" fill="#2D6A4F"/>
-            <path d="M23.2 12.2C24.7 12.1 26.1 12.9 26.5 14.2C25.2 14.5 24 14.4 23.1 13.9L23.2 12.2Z" fill="#E9A84C"/>
-            <circle cx="19.6" cy="12.6" r="1.3" fill="#FFFFFF"/>
-            <circle cx="19.9" cy="12.5" r="0.6" fill="#1B3A2B"/>
-            <path d="M13.5 18.5C15.5 17.8 18.5 18.4 19.6 20.6C18.3 22.8 15.6 23.9 13.4 23.5L13.5 18.5Z" fill="#52B788"/>
+            <circle cx="18" cy="18" r="17" fill="#FFF3BD" stroke="#D9A11E" stroke-width="1.5"/>
+            <path d="M23.5 11.5C22.2 9.4 19.8 8.3 17.2 8.7C13.6 9.3 11.2 12.6 11.4 16.5L11.8 24.5C11.9 25.8 13 26.8 14.3 26.7C17.8 26.5 21.4 24.5 22.8 20.8C23.7 18.4 23.6 15.8 23.1 14.1L25.6 13.6C26.2 13.5 26.4 12.7 25.9 12.3L23.5 11.5Z" fill="#E8AE26"/>
+            <path d="M23.2 12.2C24.7 12.1 26.1 12.9 26.5 14.2C25.2 14.5 24 14.4 23.1 13.9L23.2 12.2Z" fill="#D97236"/>
+            <circle cx="19.6" cy="12.6" r="1.4" fill="#FFFFFF"/>
+            <circle cx="19.9" cy="12.5" r="0.7" fill="#3D2C08"/>
+            <circle cx="20.4" cy="15.2" r="1.5" fill="#F2845C" fill-opacity="0.75"/>
+            <path d="M13.5 18.5C15.5 17.8 18.5 18.4 19.6 20.6C18.3 22.8 15.6 23.9 13.4 23.5L13.5 18.5Z" fill="#FFF2B2"/>
           </svg>
         </div>
         <div>
@@ -31,6 +32,10 @@
       </div>
 
       <div class="header-actions">
+        <button type="button" class="btn btn-sync btn-sm" id="openSyncModalBtn" title="設定 Google 試算表永久雲端同步">
+          <span class="sync-dot" id="headerSyncDot" aria-hidden="true"></span>
+          <span id="headerSyncText">☁️ 雲端同步</span>
+        </button>
         <button type="button" class="btn btn-ghost btn-sm" id="exportDataBtn" title="匯出 JSON 備份">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>匯出備份</span>
@@ -51,7 +56,7 @@
     <div class="sample-banner hidden" id="sampleBanner" role="status">
       <div class="sample-banner-text">
         <span class="sample-badge">範例模式</span>
-        <span>目前載入了範例鸚鵡與體重紀錄方便您預覽，您可直接新增、上傳大頭貼，或一鍵清空範例開始記錄。</span>
+        <span>目前載入了範例鸚鵡與體重紀錄方便您預覽，您可直接新增、設定「☁️ 雲端同步」永久跨裝置保存，或一鍵清空範例。</span>
       </div>
       <div class="sample-banner-actions">
         <button type="button" class="btn btn-ghost btn-sm" id="clearSampleBtn">清空範例資料</button>
@@ -242,7 +247,7 @@
             <label class="btn btn-secondary btn-sm" for="parrotAvatarInput">選擇照片上傳</label>
             <input type="file" id="parrotAvatarInput" accept="image/*" hidden />
             <button type="button" class="btn btn-ghost btn-sm hidden" id="removeAvatarBtn">恢復預設圖示</button>
-            <p class="field-hint">支援 JPG、PNG、WebP，可拖曳圖片至此，會自動裁切為圓形大頭貼。</p>
+            <p class="field-hint">支援 JPG、PNG、WebP，可拖曳圖片至此，會自動裁切壓縮並同步至雲端。</p>
           </div>
         </div>
 
@@ -270,6 +275,72 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Google Sheets Cloud Sync Modal -->
+  <div class="modal-backdrop hidden" id="syncModal" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+    <div class="modal-panel modal-panel-wide">
+      <div class="modal-header">
+        <h3 id="syncModalTitle">☁️ Google 試算表永久雲端同步</h3>
+        <button type="button" class="btn-icon" id="closeSyncModalBtn" aria-label="關閉視窗">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sync-status-card" id="syncStatusCard">
+          <div class="sync-status-main">
+            <span class="sync-dot" id="modalSyncDot"></span>
+            <div>
+              <div class="sync-status-title" id="modalSyncStatusTitle">尚未連線雲端</div>
+              <div class="sync-status-sub" id="modalSyncStatusSub">目前資料僅暫存於此瀏覽器，設定完成後體重與大頭貼會永久保存在您的私人 Google 試算表，換手機或電腦都不會遺失。</div>
+            </div>
+          </div>
+        </div>
+
+        <details class="sync-guide" id="syncGuideDetails" open>
+          <summary>📖 第一次設定教學（約 2 分鐘，完全免費）</summary>
+          <ol class="sync-steps">
+            <li>開啟 <a href="https://sheets.new" target="_blank" rel="noopener noreferrer">sheets.new</a> 建立一個新的私人 Google 試算表（可命名為「鸚鵡體重紀錄」）。</li>
+            <li>點選試算表上方選單 <strong>擴充功能 → Apps Script</strong>。</li>
+            <li>
+              將編輯器原有內容全選刪除，貼上同步腳本程式碼並按儲存（Ctrl+S）：
+              <div class="inline-step-action">
+                <button type="button" class="btn btn-secondary btn-sm" id="copyGasCodeBtn">📋 一鍵複製 Apps Script 程式碼</button>
+              </div>
+            </li>
+            <li>（選填）若想加密碼保護，可把程式碼中的 <code>SYNC_PASSCODE</code> 改成您的密碼。</li>
+            <li>點右上角 <strong>部署 → 新增部署作業 → 類型選「網頁應用程式」</strong>，將執行身分設為「<strong>我</strong>」、誰可以存取設為「<strong>所有人</strong>」，按部署並完成 Google 授權。</li>
+            <li>複製產生的「<strong>網頁應用程式網址</strong>」（結尾為 <code>/exec</code>），貼到下方即可！</li>
+          </ol>
+        </details>
+
+        <form id="syncForm" class="sync-form">
+          <div class="form-field">
+            <label for="syncUrlInput">Apps Script 網頁應用程式網址 <span class="required">*</span></label>
+            <input type="url" id="syncUrlInput" placeholder="https://script.google.com/macros/s/....../exec" required />
+          </div>
+          <div class="form-field">
+            <label for="syncTokenInput">同步密碼（選填，需與腳本內 SYNC_PASSCODE 一致）</label>
+            <input type="password" id="syncTokenInput" placeholder="若腳本未設定密碼，請留空" autocomplete="off" />
+          </div>
+
+          <div class="sync-actions-row">
+            <button type="submit" class="btn btn-primary" id="saveSyncBtn">儲存並連線同步</button>
+            <button type="button" class="btn btn-secondary hidden" id="manualSyncNowBtn">立即從雲端更新</button>
+            <button type="button" class="btn btn-ghost hidden" id="copyCrossDeviceLinkBtn">🔗 複製跨裝置連線連結</button>
+          </div>
+        </form>
+
+        <div class="sync-connected-tip hidden" id="syncCrossDeviceTip">
+          💡 <strong>手機／平板快速綁定：</strong>點擊「複製跨裝置連線連結」傳到手機（例如傳到自己的 LINE），在手機點開連結一次就會自動完成綁定並同步所有鸚鵡、大頭貼與體重紀錄！
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger-ghost hidden" id="disconnectSyncBtn">中斷此裝置連線</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-ghost" id="closeSyncFooterBtn">關閉</button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 

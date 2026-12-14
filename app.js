@@ -2,19 +2,20 @@
   "use strict";
 
   const STORAGE_KEY = "parrot_weight_tracker_v1";
+  const SYNC_CONFIG_KEY = "parrot_weight_tracker_sync_v1";
 
   const PALETTE = [
-    "#2d6a4f", // Forest Green
+    "#d99b16", // Warm Honey Gold
+    "#2d8a68", // Emerald Feather
     "#e07a3d", // Mango Orange
     "#2b7bbb", // Sky Blue
     "#c44569", // Berry Pink
     "#8e54b5", // Plum Purple
-    "#d4a017", // Golden Sun
     "#1b998b", // Teal Feather
     "#b5533c", // Terracotta
   ];
 
-  // State
+  // App State
   let state = {
     parrots: [],
     records: [],
@@ -27,7 +28,18 @@
     sampleBannerDismissed: false,
   };
 
-  let modalDraftAvatar = null; // null => default SVG, string => dataURL
+  // Cloud Sync State
+  let syncConfig = {
+    url: "",
+    token: "",
+    lastSyncedAt: null,
+  };
+  let syncRuntimeStatus = "idle"; // "idle" | "syncing" | "synced" | "error"
+  let syncPushTimer = null;
+  let syncInFlight = false;
+  let lastPullMs = 0;
+
+  let modalDraftAvatar = null;
   let modalSelectedColor = PALETTE[0];
   let quickAvatarTargetParrotId = null;
 
@@ -37,6 +49,9 @@
     clearSampleBtn: document.getElementById("clearSampleBtn"),
     dismissSampleBannerBtn: document.getElementById("dismissSampleBannerBtn"),
 
+    openSyncModalBtn: document.getElementById("openSyncModalBtn"),
+    headerSyncDot: document.getElementById("headerSyncDot"),
+    headerSyncText: document.getElementById("headerSyncText"),
     exportDataBtn: document.getElementById("exportDataBtn"),
     importDataInput: document.getElementById("importDataInput"),
     openAddParrotBtn: document.getElementById("openAddParrotBtn"),
@@ -94,6 +109,23 @@
     colorSwatches: document.getElementById("colorSwatches"),
     deleteParrotInModalBtn: document.getElementById("deleteParrotInModalBtn"),
 
+    syncModal: document.getElementById("syncModal"),
+    closeSyncModalBtn: document.getElementById("closeSyncModalBtn"),
+    closeSyncFooterBtn: document.getElementById("closeSyncFooterBtn"),
+    modalSyncDot: document.getElementById("modalSyncDot"),
+    modalSyncStatusTitle: document.getElementById("modalSyncStatusTitle"),
+    modalSyncStatusSub: document.getElementById("modalSyncStatusSub"),
+    syncGuideDetails: document.getElementById("syncGuideDetails"),
+    copyGasCodeBtn: document.getElementById("copyGasCodeBtn"),
+    syncForm: document.getElementById("syncForm"),
+    syncUrlInput: document.getElementById("syncUrlInput"),
+    syncTokenInput: document.getElementById("syncTokenInput"),
+    saveSyncBtn: document.getElementById("saveSyncBtn"),
+    manualSyncNowBtn: document.getElementById("manualSyncNowBtn"),
+    copyCrossDeviceLinkBtn: document.getElementById("copyCrossDeviceLinkBtn"),
+    syncCrossDeviceTip: document.getElementById("syncCrossDeviceTip"),
+    disconnectSyncBtn: document.getElementById("disconnectSyncBtn"),
+
     toastContainer: document.getElementById("toastContainer"),
   };
 
@@ -131,6 +163,18 @@
     return `${Number(parts[1])}/${Number(parts[2])}`;
   }
 
+  function formatDateTimeDisplay(isoStr) {
+    if (!isoStr) return "";
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return "";
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return `${y}/${m}/${day} ${hh}:${mm}`;
+  }
+
   function formatWeight(num) {
     const rounded = Math.round(num * 10) / 10;
     return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
@@ -145,6 +189,26 @@
       .replace(/'/g, "&#39;");
   }
 
+  function encodeBase64Url(str) {
+    const bytes = new TextEncoder().encode(str);
+    let binary = "";
+    bytes.forEach((b) => {
+      binary += String.fromCharCode(b);
+    });
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function decodeBase64Url(b64url) {
+    let b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  }
+
   function showToast(message, isError = false) {
     const toast = document.createElement("div");
     toast.className = `toast${isError ? " error" : ""}`;
@@ -155,21 +219,21 @@
       toast.style.transform = "translateY(6px)";
       toast.style.transition = "opacity 0.2s ease, transform 0.2s ease";
       setTimeout(() => toast.remove(), 220);
-    }, 2600);
+    }, 2800);
   }
 
   // Generate cute default SVG parrot avatar in the chosen color
-  function createDefaultAvatarDataUrl(color = "#2d6a4f", label = "") {
+  function createDefaultAvatarDataUrl(color = "#d99b16", label = "") {
     const initial = label ? label.trim().slice(0, 1) : "";
     const svg = `
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
-        <rect width="120" height="120" rx="60" fill="${color}1f"/>
+        <rect width="120" height="120" rx="60" fill="${color}22"/>
         <circle cx="60" cy="60" r="56" fill="${color}1a"/>
         <path d="M77 38c-4.5-7.2-12.5-11-21.2-9.6-12 2-20 13-19.3 26l1.4 26.8c.3 4.3 4 7.7 8.4 7.4 11.8-.7 23.8-7.4 28.5-19.8 3-8 2.6-16.7 1-22.4l8.3-1.7c2-.4 2.7-3 .9-4.3L77 38z" fill="${color}"/>
-        <path d="M76 40.3c5-.3 9.7 2.4 11 6.7-4.3 1-8.3.7-11.3-1l.3-5.7z" fill="#f0ad4e"/>
+        <path d="M76 40.3c5-.3 9.7 2.4 11 6.7-4.3 1-8.3.7-11.3-1l.3-5.7z" fill="#e68a3c"/>
         <circle cx="64.5" cy="41.8" r="4.5" fill="#ffffff"/>
-        <circle cx="65.6" cy="41.5" r="2.2" fill="#1c2420"/>
-        <path d="M44 61.5c6.7-2.4 16.7-.3 20.5 7-4.4 7.4-13.5 11-20.8 9.7L44 61.5z" fill="#ffffff" fill-opacity="0.28"/>
+        <circle cx="65.6" cy="41.5" r="2.2" fill="#2d2410"/>
+        <path d="M44 61.5c6.7-2.4 16.7-.3 20.5 7-4.4 7.4-13.5 11-20.8 9.7L44 61.5z" fill="#ffffff" fill-opacity="0.3"/>
         ${initial ? `<text x="60" y="106" text-anchor="middle" font-family="Noto Sans TC, sans-serif" font-size="16" font-weight="700" fill="${color}">${escapeHtml(initial)}</text>` : ""}
       </svg>
     `.trim();
@@ -181,7 +245,7 @@
     return parrot.avatar || createDefaultAvatarDataUrl(parrot.color || PALETTE[0], parrot.name);
   }
 
-  // Image center-crop and compress to 256x256 JPEG data URL
+  // Image center-crop and compress to fit comfortably in localStorage AND Google Sheets cell (< 42,000 chars)
   function processAvatarFile(file) {
     return new Promise((resolve, reject) => {
       if (!file || !file.type.startsWith("image/")) {
@@ -194,20 +258,29 @@
         const img = new Image();
         img.onerror = () => reject(new Error("無法解析此圖片格式"));
         img.onload = () => {
-          const size = 256;
-          const canvas = document.createElement("canvas");
-          canvas.width = size;
-          canvas.height = size;
-          const ctx = canvas.getContext("2d");
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, size, size);
-
           const minSide = Math.min(img.width, img.height);
           const sx = (img.width - minSide) / 2;
           const sy = (img.height - minSide) / 2;
-          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
 
-          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+          const attempts = [
+            { size: 200, quality: 0.82 },
+            { size: 176, quality: 0.76 },
+            { size: 144, quality: 0.72 },
+            { size: 120, quality: 0.68 },
+          ];
+
+          let dataUrl = "";
+          for (const attempt of attempts) {
+            const canvas = document.createElement("canvas");
+            canvas.width = attempt.size;
+            canvas.height = attempt.size;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, attempt.size, attempt.size);
+            ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, attempt.size, attempt.size);
+            dataUrl = canvas.toDataURL("image/jpeg", attempt.quality);
+            if (dataUrl.length <= 42000) break;
+          }
           resolve(dataUrl);
         };
         img.src = reader.result;
@@ -216,13 +289,257 @@
     });
   }
 
-  // Persistence
-  function saveState() {
+  // Sync Config Persistence
+  function loadSyncConfig() {
+    try {
+      const raw = localStorage.getItem(SYNC_CONFIG_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.url === "string") {
+          syncConfig = {
+            url: parsed.url.trim(),
+            token: String(parsed.token || ""),
+            lastSyncedAt: parsed.lastSyncedAt || null,
+          };
+        }
+      }
+    } catch (err) {
+      console.warn("Could not read sync config:", err);
+    }
+  }
+
+  function saveSyncConfig() {
+    try {
+      localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(syncConfig));
+    } catch (err) {
+      console.error("Could not save sync config:", err);
+    }
+  }
+
+  function isCloudConfigured() {
+    return Boolean(syncConfig.url && syncConfig.url.startsWith("https://"));
+  }
+
+  function renderSyncStatusUI() {
+    const connected = isCloudConfigured();
+
+    els.headerSyncDot.className = "sync-dot";
+    els.modalSyncDot.className = "sync-dot";
+    els.openSyncModalBtn.classList.toggle("connected", connected && syncRuntimeStatus !== "error");
+
+    if (!connected) {
+      els.headerSyncText.textContent = "☁️ 雲端同步";
+      els.modalSyncStatusTitle.textContent = "尚未連線雲端";
+      els.modalSyncStatusSub.textContent =
+        "目前資料僅暫存於此瀏覽器。設定完成後，體重紀錄與大頭貼會永久保存在您的私人 Google 試算表，換手機或電腦都不會遺失。";
+    } else if (syncRuntimeStatus === "syncing") {
+      els.headerSyncDot.classList.add("syncing");
+      els.modalSyncDot.classList.add("syncing");
+      els.headerSyncText.textContent = "☁️ 同步中...";
+      els.modalSyncStatusTitle.textContent = "正在與 Google 試算表同步...";
+      els.modalSyncStatusSub.textContent = "請稍候片刻，正在傳輸最新體重與大頭貼資料。";
+    } else if (syncRuntimeStatus === "error") {
+      els.headerSyncDot.classList.add("error");
+      els.modalSyncDot.classList.add("error");
+      els.headerSyncText.textContent = "☁️ 同步異常";
+      els.modalSyncStatusTitle.textContent = "雲端連線失敗";
+      els.modalSyncStatusSub.textContent = "請確認網路連線、部署網址（/exec）及同步密碼是否正確，或點擊「立即從雲端更新」重試。";
+    } else {
+      els.headerSyncDot.classList.add("synced");
+      els.modalSyncDot.classList.add("synced");
+      els.headerSyncText.textContent = "☁️ 已雲端同步";
+      els.modalSyncStatusTitle.textContent = "已連線至 Google 試算表";
+      const ts = formatDateTimeDisplay(syncConfig.lastSyncedAt);
+      els.modalSyncStatusSub.textContent = ts
+        ? `上次同步時間：${ts}（任何修改都會自動同步至雲端）`
+        : "已成功連線，任何修改都會自動同步至您的私人試算表。";
+    }
+
+    els.manualSyncNowBtn.classList.toggle("hidden", !connected);
+    els.copyCrossDeviceLinkBtn.classList.toggle("hidden", !connected);
+    els.syncCrossDeviceTip.classList.toggle("hidden", !connected);
+    els.disconnectSyncBtn.classList.toggle("hidden", !connected);
+  }
+
+  // Cloud API Calls (Google Apps Script)
+  async function fetchCloudState(url, token) {
+    const reqUrl = new URL(url);
+    if (token) reqUrl.searchParams.set("token", token);
+    reqUrl.searchParams.set("_t", String(Date.now()));
+
+    const res = await fetch(reqUrl.toString(), {
+      method: "GET",
+      redirect: "follow",
+    });
+    if (!res.ok) {
+      throw new Error(`雲端伺服器回應錯誤 (${res.status})`);
+    }
+    const data = await res.json();
+    if (!data || !data.ok) {
+      if (data && data.error === "INVALID_PASSCODE") {
+        throw new Error("同步密碼錯誤，請確認與 Apps Script 內的 SYNC_PASSCODE 一致");
+      }
+      throw new Error((data && data.error) || "讀取雲端資料失敗");
+    }
+    return data;
+  }
+
+  async function pushCloudState(url, token) {
+    const body = JSON.stringify({
+      token: token || "",
+      parrots: state.parrots,
+      records: state.records,
+    });
+
+    // Use text/plain to avoid CORS preflight with Google Apps Script Web App
+    const res = await fetch(url, {
+      method: "POST",
+      redirect: "follow",
+      headers: {
+        "Content-Type": "text/plain;charset=utf-8",
+      },
+      body,
+    });
+    if (!res.ok) {
+      throw new Error(`寫入雲端失敗 (${res.status})`);
+    }
+    const data = await res.json();
+    if (!data || !data.ok) {
+      if (data && data.error === "INVALID_PASSCODE") {
+        throw new Error("同步密碼錯誤，無法寫入雲端");
+      }
+      throw new Error((data && data.error) || "寫入雲端失敗");
+    }
+    return data;
+  }
+
+  function applyCloudDataToLocal(cloudData) {
+    const prevSelected = new Set(state.selectedChartParrotIds);
+    const parrots = Array.isArray(cloudData.parrots) ? cloudData.parrots : [];
+    const records = Array.isArray(cloudData.records) ? cloudData.records : [];
+
+    state.parrots = parrots;
+    state.records = records;
+    state.isSampleData = false;
+    state.sampleBannerDismissed = true;
+
+    // Keep previously selected parrots if still valid, otherwise select all
+    const validIds = parrots.map((p) => p.id);
+    const kept = validIds.filter((id) => prevSelected.has(id));
+    state.selectedChartParrotIds = kept.length > 0 ? kept : validIds;
+
+    if (state.listFilterParrotId !== "all" && !validIds.includes(state.listFilterParrotId)) {
+      state.listFilterParrotId = "all";
+    }
+
+    saveState({ pushCloud: false });
+    renderAll();
+  }
+
+  async function pullFromCloud({ silent = false } = {}) {
+    if (!isCloudConfigured() || syncInFlight) return false;
+    syncInFlight = true;
+    syncRuntimeStatus = "syncing";
+    renderSyncStatusUI();
+
+    try {
+      const data = await fetchCloudState(syncConfig.url, syncConfig.token);
+      lastPullMs = Date.now();
+      if (data.hasData) {
+        applyCloudDataToLocal(data);
+      }
+      syncConfig.lastSyncedAt = data.updatedAt || new Date().toISOString();
+      saveSyncConfig();
+      syncRuntimeStatus = "synced";
+      renderSyncStatusUI();
+      if (!silent) showToast("已從 Google 試算表同步最新資料！");
+      return true;
+    } catch (err) {
+      console.error("Cloud pull failed:", err);
+      syncRuntimeStatus = "error";
+      renderSyncStatusUI();
+      if (!silent) showToast(err.message || "雲端同步失敗", true);
+      return false;
+    } finally {
+      syncInFlight = false;
+    }
+  }
+
+  function scheduleCloudPush() {
+    if (!isCloudConfigured()) return;
+    if (syncPushTimer) clearTimeout(syncPushTimer);
+    syncRuntimeStatus = "syncing";
+    renderSyncStatusUI();
+
+    syncPushTimer = setTimeout(async () => {
+      syncPushTimer = null;
+      if (!isCloudConfigured()) return;
+      syncInFlight = true;
+      try {
+        const res = await pushCloudState(syncConfig.url, syncConfig.token);
+        syncConfig.lastSyncedAt = res.updatedAt || new Date().toISOString();
+        saveSyncConfig();
+        syncRuntimeStatus = "synced";
+        renderSyncStatusUI();
+      } catch (err) {
+        console.error("Cloud push failed:", err);
+        syncRuntimeStatus = "error";
+        renderSyncStatusUI();
+        showToast(`雲端自動同步失敗：${err.message || "請檢查網路"}`, true);
+      } finally {
+        syncInFlight = false;
+      }
+    }, 600);
+  }
+
+  // Check #sync=<base64url> magic link for 1-click cross-device binding
+  async function checkCrossDeviceMagicLink() {
+    const hash = window.location.hash || "";
+    if (!hash.startsWith("#sync=")) return false;
+    const encoded = hash.slice(6).trim();
+    if (!encoded) return false;
+
+    // Immediately clean URL hash so token isn't left in address bar
+    try {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    } catch (_) {
+      // ignore
+    }
+
+    try {
+      const parsed = JSON.parse(decodeBase64Url(encoded));
+      if (!parsed || typeof parsed.url !== "string" || !parsed.url.startsWith("https://")) {
+        throw new Error("跨裝置連線連結格式無效");
+      }
+      syncConfig.url = parsed.url.trim();
+      syncConfig.token = String(parsed.token || "");
+      syncConfig.lastSyncedAt = null;
+      saveSyncConfig();
+
+      const ok = await pullFromCloud({ silent: true });
+      if (ok) {
+        showToast("已自動完成跨裝置雲端綁定並同步最新資料！");
+      } else {
+        showToast("已匯入跨裝置連線設定，但同步時發生錯誤，請開啟「☁️ 雲端同步」確認。", true);
+      }
+      return true;
+    } catch (err) {
+      console.error("Magic link parse failed:", err);
+      showToast("跨裝置連線連結無效或已損壞", true);
+      return false;
+    }
+  }
+
+  // Local Persistence
+  function saveState({ pushCloud = false } = {}) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (err) {
       console.error("Failed to save state:", err);
-      showToast("儲存空間已滿，建議匯出備份或減少大頭貼數量。", true);
+      showToast("本機儲存空間已滿，建議開啟雲端同步或減少大頭貼數量。", true);
+    }
+    if (pushCloud) {
+      scheduleCloudPush();
     }
   }
 
@@ -233,8 +550,8 @@
     const p3Id = generateId("parrot");
 
     const parrots = [
-      { id: p1Id, name: "小綠", species: "綠和尚鸚鵡", color: "#2d6a4f", avatar: null },
-      { id: p2Id, name: "芒果", species: "黃化玄鳳", color: "#e07a3d", avatar: null },
+      { id: p1Id, name: "小綠", species: "綠和尚鸚鵡", color: "#2d8a68", avatar: null },
+      { id: p2Id, name: "芒果", species: "黃化玄鳳", color: "#d99b16", avatar: null },
       { id: p3Id, name: "藍莓", species: "藍和尚鸚鵡", color: "#2b7bbb", avatar: null },
     ];
 
@@ -281,7 +598,6 @@
             ...state,
             ...parsed,
           };
-          // Ensure selectedChartParrotIds only references existing parrots
           const validIds = new Set(state.parrots.map((p) => p.id));
           state.selectedChartParrotIds = (state.selectedChartParrotIds || []).filter((id) => validIds.has(id));
           return;
@@ -291,7 +607,7 @@
       console.warn("Could not parse saved state, initializing defaults:", err);
     }
     state = createSampleState();
-    saveState();
+    saveState({ pushCloud: false });
   }
 
   // Computed helpers
@@ -308,7 +624,6 @@
       });
   }
 
-  // Map recordId -> delta from previous chronological record for the same parrot
   function computeRecordDeltas() {
     const deltaMap = new Map();
     for (const parrot of state.parrots) {
@@ -610,7 +925,6 @@
       return;
     }
 
-    // Filter records by selected parrots and date range
     const allSelectedRecords = state.records.filter((r) => selectedSet.has(r.parrotId));
     let cutoffMs = null;
     if (state.chartRange !== "all" && allSelectedRecords.length > 0) {
@@ -654,12 +968,10 @@
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
 
-    // X scale (by date timestamp)
     const times = allPoints.map((p) => parseDateMs(p.date));
     let minT = Math.min(...times);
     let maxT = Math.max(...times);
-    const singleDay = minT === maxT;
-    if (singleDay) {
+    if (minT === maxT) {
       minT -= 86400000;
       maxT += 86400000;
     }
@@ -668,14 +980,12 @@
       return pad.left + ((t - minT) / (maxT - minT)) * plotW;
     };
 
-    // Y scale
     const weights = allPoints.map((p) => p.weight);
     const yScale = computeNiceTicks(Math.min(...weights), Math.max(...weights), 5);
     const yOf = (w) => {
       return pad.top + plotH - ((w - yScale.min) / (yScale.max - yScale.min)) * plotH;
     };
 
-    // X ticks (up to ~6 evenly spaced labels)
     const uniqueDates = Array.from(new Set(allPoints.map((p) => p.date))).sort();
     const maxXTicks = Math.max(2, Math.min(7, Math.floor(plotW / 85)));
     let xTickDates = [];
@@ -691,28 +1001,23 @@
 
     const parts = [];
 
-    // Horizontal gridlines & Y labels
     for (const tick of yScale.ticks) {
       const y = yOf(tick);
       parts.push(`<line class="chart-grid-line" x1="${pad.left}" y1="${y.toFixed(1)}" x2="${(width - pad.right).toFixed(1)}" y2="${y.toFixed(1)}" />`);
       parts.push(`<text class="chart-axis-label" x="${pad.left - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end">${formatWeight(tick)}g</text>`);
     }
 
-    // Bottom axis line
     const axisY = pad.top + plotH;
     parts.push(`<line class="chart-axis-line" x1="${pad.left}" y1="${axisY}" x2="${width - pad.right}" y2="${axisY}" />`);
 
-    // X axis labels
     for (const dISO of xTickDates) {
       const x = xOf(dISO);
       parts.push(`<line class="chart-axis-line" x1="${x.toFixed(1)}" y1="${axisY}" x2="${x.toFixed(1)}" y2="${axisY + 5}" />`);
       parts.push(`<text class="chart-axis-label" x="${x.toFixed(1)}" y="${axisY + 22}" text-anchor="middle">${escapeHtml(formatShortDate(dISO))}</text>`);
     }
 
-    // Vertical crosshair placeholder
     parts.push(`<line id="chartCrosshair" class="chart-crosshair" x1="0" y1="${pad.top}" x2="0" y2="${axisY}" opacity="0" />`);
 
-    // Series lines & subtle area glow
     const pointMetaMap = new Map();
 
     for (const { parrot, points } of seriesList) {
@@ -734,7 +1039,7 @@
         pointMetaMap.set(key, { x: c.x, y: c.y, parrot, record: c.pt });
         parts.push(`
           <g class="chart-point-group" data-point-id="${escapeHtml(key)}">
-            <circle class="chart-point" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="5" fill="#ffffff" stroke="${escapeHtml(parrot.color)}" stroke-width="2.8" />
+            <circle class="chart-point" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="5" fill="#fffef9" stroke="${escapeHtml(parrot.color)}" stroke-width="2.8" />
             <circle class="chart-point-hit" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="14" tabindex="0" role="button" aria-label="${escapeHtml(parrot.name)} ${escapeHtml(c.pt.date)} ${formatWeight(c.pt.weight)} 克" />
           </g>
         `);
@@ -743,7 +1048,6 @@
 
     svg.innerHTML = parts.join("");
 
-    // Attach hover / focus listeners for tooltips
     const showPointTooltip = (pointId) => {
       const meta = pointMetaMap.get(pointId);
       if (!meta) return;
@@ -769,7 +1073,6 @@
         ${record.note ? `<div class="tooltip-note">${escapeHtml(record.note)}</div>` : ""}
       `;
 
-      // Position tooltip cleanly inside stage; flip below dot if near top edge
       const leftPx = Math.min(Math.max(x, 100), width - 100);
       els.chartTooltip.style.left = `${leftPx}px`;
       els.chartTooltip.style.top = `${y}px`;
@@ -797,6 +1100,7 @@
 
   function renderAll() {
     renderSampleBanner();
+    renderSyncStatusUI();
     renderParrotCards();
     renderRecordFormParrotOptions();
     renderRangeButtons();
@@ -838,7 +1142,6 @@
       els.editingParrotId.value = "";
       els.parrotNameInput.value = "";
       els.parrotSpeciesInput.value = "";
-      // Pick next unused color from palette if available
       const used = new Set(state.parrots.map((p) => p.color));
       modalSelectedColor = PALETTE.find((c) => !used.has(c)) || PALETTE[state.parrots.length % PALETTE.length];
       modalDraftAvatar = null;
@@ -854,6 +1157,23 @@
 
   function closeParrotModal() {
     els.parrotModal.classList.add("hidden");
+  }
+
+  // Sync Modal Logic
+  function openSyncModal() {
+    els.syncUrlInput.value = syncConfig.url || "";
+    els.syncTokenInput.value = syncConfig.token || "";
+    if (isCloudConfigured()) {
+      els.syncGuideDetails.open = false;
+    } else {
+      els.syncGuideDetails.open = true;
+    }
+    renderSyncStatusUI();
+    els.syncModal.classList.remove("hidden");
+  }
+
+  function closeSyncModal() {
+    els.syncModal.classList.add("hidden");
   }
 
   async function handleModalAvatarFile(file) {
@@ -896,10 +1216,144 @@
 
   // Event Bindings
   function bindEvents() {
-    // Open add parrot modal
     els.openAddParrotBtn.addEventListener("click", () => openParrotModal(null));
+    els.openSyncModalBtn.addEventListener("click", openSyncModal);
+    els.closeSyncModalBtn.addEventListener("click", closeSyncModal);
+    els.closeSyncFooterBtn.addEventListener("click", closeSyncModal);
+    els.syncModal.addEventListener("click", (e) => {
+      if (e.target === els.syncModal) closeSyncModal();
+    });
 
-    // Parrot grid delegation (quick avatar upload, edit parrot, grid add button)
+    // Copy Apps Script code directly from repo file
+    els.copyGasCodeBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetch("./google-apps-script.gs");
+        if (!res.ok) throw new Error("無法讀取腳本檔案");
+        const code = await res.text();
+        await navigator.clipboard.writeText(code);
+        showToast("已複製 Apps Script 程式碼！請貼到 Google 試算表的 Apps Script 編輯器。");
+      } catch (err) {
+        console.error(err);
+        showToast("複製失敗，請改由 GitHub 專案中的 google-apps-script.gs 複製。", true);
+      }
+    });
+
+    // Connect & Save Cloud Sync
+    els.syncForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const url = els.syncUrlInput.value.trim();
+      const token = els.syncTokenInput.value.trim();
+
+      if (!url.startsWith("https://script.google.com/")) {
+        showToast("請貼上正確的 Google Apps Script 網址（https://script.google.com/.../exec）", true);
+        els.syncUrlInput.focus();
+        return;
+      }
+
+      els.saveSyncBtn.disabled = true;
+      els.saveSyncBtn.textContent = "連線測試中...";
+      syncRuntimeStatus = "syncing";
+      renderSyncStatusUI();
+
+      try {
+        const cloudData = await fetchCloudState(url, token);
+
+        syncConfig.url = url;
+        syncConfig.token = token;
+        saveSyncConfig();
+
+        const hasRealLocalData = !state.isSampleData && (state.parrots.length > 0 || state.records.length > 0);
+
+        if (cloudData.hasData) {
+          if (hasRealLocalData) {
+            const loadCloud = confirm(
+              `偵測到您的 Google 試算表已有 ${cloudData.parrots.length} 隻鸚鵡、${cloudData.records.length} 筆紀錄。\n\n按「確定」載入雲端資料（建議，不會覆蓋其他裝置紀錄）；\n按「取消」則以目前本機資料覆蓋雲端。`
+            );
+            if (loadCloud) {
+              applyCloudDataToLocal(cloudData);
+              syncConfig.lastSyncedAt = cloudData.updatedAt || new Date().toISOString();
+            } else {
+              const pushRes = await pushCloudState(url, token);
+              syncConfig.lastSyncedAt = pushRes.updatedAt || new Date().toISOString();
+            }
+          } else {
+            applyCloudDataToLocal(cloudData);
+            syncConfig.lastSyncedAt = cloudData.updatedAt || new Date().toISOString();
+          }
+        } else {
+          // Cloud is empty; push current non-sample data (or ask if sample data)
+          if (state.isSampleData) {
+            const clearSampleFirst = confirm(
+              "您的 Google 試算表目前是空的！\n\n按「確定」先清空範例資料，建立乾淨的私人雲端紀錄本；\n按「取消」將目前範例資料一併上傳到雲端。"
+            );
+            if (clearSampleFirst) {
+              state.parrots = [];
+              state.records = [];
+              state.selectedChartParrotIds = [];
+              state.isSampleData = false;
+              state.sampleBannerDismissed = true;
+              saveState({ pushCloud: false });
+              renderAll();
+            } else {
+              state.isSampleData = false;
+              state.sampleBannerDismissed = true;
+              saveState({ pushCloud: false });
+              renderAll();
+            }
+          }
+          const pushRes = await pushCloudState(url, token);
+          syncConfig.lastSyncedAt = pushRes.updatedAt || new Date().toISOString();
+        }
+
+        saveSyncConfig();
+        syncRuntimeStatus = "synced";
+        els.syncGuideDetails.open = false;
+        renderSyncStatusUI();
+        showToast("Google 試算表雲端同步已啟用！以後資料都會自動永久保存。");
+      } catch (err) {
+        console.error("Sync setup error:", err);
+        syncRuntimeStatus = "error";
+        renderSyncStatusUI();
+        showToast(err.message || "無法連線至 Google 試算表，請確認部署權限已設為「所有人」。", true);
+      } finally {
+        els.saveSyncBtn.disabled = false;
+        els.saveSyncBtn.textContent = "儲存並連線同步";
+      }
+    });
+
+    els.manualSyncNowBtn.addEventListener("click", () => {
+      pullFromCloud({ silent: false });
+    });
+
+    els.copyCrossDeviceLinkBtn.addEventListener("click", async () => {
+      if (!isCloudConfigured()) return;
+      const payload = JSON.stringify({
+        url: syncConfig.url,
+        token: syncConfig.token || "",
+      });
+      const baseUrl = window.location.origin + window.location.pathname;
+      const magicLink = `${baseUrl}#sync=${encodeBase64Url(payload)}`;
+      try {
+        await navigator.clipboard.writeText(magicLink);
+        showToast("已複製跨裝置連線連結！傳到手機或電腦打開即可自動同步。");
+      } catch (_) {
+        prompt("請複製以下跨裝置連線連結：", magicLink);
+      }
+    });
+
+    els.disconnectSyncBtn.addEventListener("click", () => {
+      if (!confirm("確定要中斷此裝置的雲端同步連線嗎？（您的 Google 試算表資料不會被刪除）")) return;
+      syncConfig = { url: "", token: "", lastSyncedAt: null };
+      syncRuntimeStatus = "idle";
+      saveSyncConfig();
+      els.syncUrlInput.value = "";
+      els.syncTokenInput.value = "";
+      els.syncGuideDetails.open = true;
+      renderSyncStatusUI();
+      showToast("已中斷此裝置的雲端同步");
+    });
+
+    // Parrot grid delegation
     els.parrotGrid.addEventListener("click", (e) => {
       const addBtn = e.target.closest("#gridAddParrotBtn");
       if (addBtn) {
@@ -920,7 +1374,6 @@
       }
     });
 
-    // Quick avatar upload on card click
     els.quickAvatarInput.addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file || !quickAvatarTargetParrotId) return;
@@ -929,7 +1382,7 @@
       try {
         const dataUrl = await processAvatarFile(file);
         parrot.avatar = dataUrl;
-        saveState();
+        saveState({ pushCloud: true });
         renderAll();
         showToast(`已更新「${parrot.name}」的大頭貼！`);
       } catch (err) {
@@ -947,7 +1400,7 @@
       state.selectedChartParrotIds = [];
       state.isSampleData = false;
       state.sampleBannerDismissed = true;
-      saveState();
+      saveState({ pushCloud: true });
       resetWeightForm();
       renderAll();
       showToast("已清空範例資料，歡迎新增您家的鸚鵡！");
@@ -955,7 +1408,7 @@
 
     els.dismissSampleBannerBtn.addEventListener("click", () => {
       state.sampleBannerDismissed = true;
-      saveState();
+      saveState({ pushCloud: false });
       renderSampleBanner();
     });
 
@@ -966,8 +1419,9 @@
       if (e.target === els.parrotModal) closeParrotModal();
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !els.parrotModal.classList.contains("hidden")) {
-        closeParrotModal();
+      if (e.key === "Escape") {
+        if (!els.parrotModal.classList.contains("hidden")) closeParrotModal();
+        if (!els.syncModal.classList.contains("hidden")) closeSyncModal();
       }
     });
 
@@ -983,7 +1437,6 @@
       updateModalAvatarPreview();
     });
 
-    // Avatar upload inside modal (click, file input, drag-and-drop)
     els.avatarDropzone.addEventListener("click", () => els.parrotAvatarInput.click());
     els.avatarDropzone.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
@@ -1016,7 +1469,6 @@
       updateModalAvatarPreview();
     });
 
-    // Submit parrot modal
     els.parrotForm.addEventListener("submit", (e) => {
       e.preventDefault();
       const name = els.parrotNameInput.value.trim();
@@ -1051,12 +1503,11 @@
         showToast(`已新增鸚鵡「${name}」！`);
       }
 
-      saveState();
+      saveState({ pushCloud: true });
       closeParrotModal();
       renderAll();
     });
 
-    // Delete parrot
     els.deleteParrotInModalBtn.addEventListener("click", () => {
       const editId = els.editingParrotId.value;
       const parrot = getParrotById(editId);
@@ -1076,7 +1527,7 @@
         resetWeightForm();
       }
 
-      saveState();
+      saveState({ pushCloud: true });
       closeParrotModal();
       renderAll();
       showToast(`已刪除「${parrot.name}」`);
@@ -1127,7 +1578,6 @@
           createdAt: Date.now(),
         });
         state.isSampleData = false;
-        // Make sure this parrot is visible on chart if user just logged it and nothing else selected
         if (state.selectedChartParrotIds.length === 0) {
           state.selectedChartParrotIds.push(parrotId);
         }
@@ -1135,7 +1585,7 @@
         showToast(`已記錄 ${parrot.name}：${formatWeight(roundedWeight)} g`);
       }
 
-      saveState();
+      saveState({ pushCloud: true });
       resetWeightForm();
       renderAll();
     });
@@ -1146,16 +1596,16 @@
     els.segButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
         state.viewMode = btn.dataset.view;
-        saveState();
+        saveState({ pushCloud: false });
         renderViewMode();
       });
     });
 
-    // Chart date range buttons
+    // Chart date range
     els.rangeButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
         state.chartRange = btn.dataset.range;
-        saveState();
+        saveState({ pushCloud: false });
         renderRangeButtons();
         renderLineChart();
       });
@@ -1173,21 +1623,21 @@
         set.delete(id);
       }
       state.selectedChartParrotIds = Array.from(set);
-      saveState();
+      saveState({ pushCloud: false });
       renderChartCheckboxes();
       renderLineChart();
     });
 
     els.selectAllChartBtn.addEventListener("click", () => {
       state.selectedChartParrotIds = state.parrots.map((p) => p.id);
-      saveState();
+      saveState({ pushCloud: false });
       renderChartCheckboxes();
       renderLineChart();
     });
 
     els.clearAllChartBtn.addEventListener("click", () => {
       state.selectedChartParrotIds = [];
-      saveState();
+      saveState({ pushCloud: false });
       renderChartCheckboxes();
       renderLineChart();
     });
@@ -1195,17 +1645,17 @@
     // List filter & sort
     els.listParrotFilter.addEventListener("change", (e) => {
       state.listFilterParrotId = e.target.value;
-      saveState();
+      saveState({ pushCloud: false });
       renderWeightList();
     });
 
     els.listSortSelect.addEventListener("change", (e) => {
       state.listSort = e.target.value;
-      saveState();
+      saveState({ pushCloud: false });
       renderWeightList();
     });
 
-    // Weight table actions (edit / delete)
+    // Table actions
     els.weightListBody.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-action]");
       if (!btn) return;
@@ -1218,7 +1668,7 @@
         if (!confirm("確定要刪除這筆體重紀錄嗎？")) return;
         state.records = state.records.filter((r) => r.id !== id);
         if (els.editingRecordId.value === id) resetWeightForm();
-        saveState();
+        saveState({ pushCloud: true });
         renderAll();
         showToast("已刪除體重紀錄");
       }
@@ -1263,7 +1713,7 @@
           state.listFilterParrotId = "all";
           state.isSampleData = false;
           state.sampleBannerDismissed = true;
-          saveState();
+          saveState({ pushCloud: true });
           resetWeightForm();
           renderAll();
           showToast("備份資料匯入成功！");
@@ -1274,6 +1724,18 @@
         }
       };
       reader.readAsText(file);
+    });
+
+    // Refresh from cloud when returning to tab
+    document.addEventListener("visibilitychange", () => {
+      if (
+        document.visibilityState === "visible" &&
+        isCloudConfigured() &&
+        !syncPushTimer &&
+        Date.now() - lastPullMs > 30000
+      ) {
+        pullFromCloud({ silent: true });
+      }
     });
 
     // Responsive chart redraw
@@ -1292,11 +1754,17 @@
   }
 
   // Init
-  function init() {
+  async function init() {
+    loadSyncConfig();
     loadState();
     els.recordDateInput.value = getTodayISO();
     bindEvents();
     renderAll();
+
+    const boundViaLink = await checkCrossDeviceMagicLink();
+    if (!boundViaLink && isCloudConfigured()) {
+      pullFromCloud({ silent: true });
+    }
   }
 
   init();
