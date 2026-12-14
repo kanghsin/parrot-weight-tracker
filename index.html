@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>鸚鵡體重日記 — 寶貝健康紀錄本</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="18" cy="18" r="17" fill="#E8F3EC" stroke="#2D6A4F" stroke-width="1.5"/>
+            <path d="M23.5 11.5C22.2 9.4 19.8 8.3 17.2 8.7C13.6 9.3 11.2 12.6 11.4 16.5L11.8 24.5C11.9 25.8 13 26.8 14.3 26.7C17.8 26.5 21.4 24.5 22.8 20.8C23.7 18.4 23.6 15.8 23.1 14.1L25.6 13.6C26.2 13.5 26.4 12.7 25.9 12.3L23.5 11.5Z" fill="#2D6A4F"/>
+            <path d="M23.2 12.2C24.7 12.1 26.1 12.9 26.5 14.2C25.2 14.5 24 14.4 23.1 13.9L23.2 12.2Z" fill="#E9A84C"/>
+            <circle cx="19.6" cy="12.6" r="1.3" fill="#FFFFFF"/>
+            <circle cx="19.9" cy="12.5" r="0.6" fill="#1B3A2B"/>
+            <path d="M13.5 18.5C15.5 17.8 18.5 18.4 19.6 20.6C18.3 22.8 15.6 23.9 13.4 23.5L13.5 18.5Z" fill="#52B788"/>
+          </svg>
+        </div>
+        <div>
+          <h1>鸚鵡體重日記</h1>
+          <p class="subtitle">記錄每一克成長，守護家裡毛小孩的健康</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="exportDataBtn" title="匯出 JSON 備份">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>匯出備份</span>
+        </button>
+        <label class="btn btn-ghost btn-sm import-label" title="從 JSON 備份還原">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>匯入備份</span>
+          <input type="file" id="importDataInput" accept="application/json" hidden />
+        </label>
+        <button type="button" class="btn btn-primary" id="openAddParrotBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>新增鸚鵡</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Sample Data Banner -->
+    <div class="sample-banner hidden" id="sampleBanner" role="status">
+      <div class="sample-banner-text">
+        <span class="sample-badge">範例模式</span>
+        <span>目前載入了範例鸚鵡與體重紀錄方便您預覽，您可直接新增、上傳大頭貼，或一鍵清空範例開始記錄。</span>
+      </div>
+      <div class="sample-banner-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="clearSampleBtn">清空範例資料</button>
+        <button type="button" class="btn-icon" id="dismissSampleBannerBtn" aria-label="關閉提示">✕</button>
+      </div>
+    </div>
+
+    <!-- Parrot Roster Section -->
+    <section class="section-block" aria-labelledby="parrotsHeading">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 id="parrotsHeading">我的鸚鵡成員</h2>
+          <span class="count-pill" id="parrotCountPill">0 隻</span>
+        </div>
+        <p class="section-hint">點擊大頭貼可快速更換照片</p>
+      </div>
+      <div class="parrot-grid" id="parrotGrid">
+        <!-- Parrot cards rendered dynamically -->
+      </div>
+    </section>
+
+    <!-- Quick Record Weight Bar -->
+    <section class="card record-card" aria-labelledby="recordHeading">
+      <div class="card-header-compact">
+        <h2 id="recordHeading">快速記錄體重</h2>
+        <span class="muted-text" id="recordFormHint">選擇鸚鵡並輸入今日克數</span>
+      </div>
+      <form id="weightForm" class="weight-form">
+        <input type="hidden" id="editingRecordId" value="" />
+        <div class="form-field field-parrot">
+          <label for="recordParrotSelect">選擇鸚鵡</label>
+          <div class="parrot-select-wrap">
+            <img id="recordParrotPreview" class="mini-avatar" alt="" />
+            <select id="recordParrotSelect" required></select>
+          </div>
+        </div>
+        <div class="form-field field-date">
+          <label for="recordDateInput">量測日期</label>
+          <input type="date" id="recordDateInput" required />
+        </div>
+        <div class="form-field field-weight">
+          <label for="recordWeightInput">體重 (g)</label>
+          <div class="input-with-unit">
+            <input type="number" id="recordWeightInput" step="0.1" min="1" max="5000" placeholder="例如 92.5" required />
+            <span class="unit-label">g</span>
+          </div>
+        </div>
+        <div class="form-field field-note">
+          <label for="recordNoteInput">備註（選填）</label>
+          <input type="text" id="recordNoteInput" maxlength="60" placeholder="例如：早晨飯前、換羽期..." />
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="saveRecordBtn">新增紀錄</button>
+          <button type="button" class="btn btn-ghost hidden" id="cancelEditRecordBtn">取消編輯</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- View Mode Tabs -->
+    <div class="view-toolbar" role="tablist" aria-label="檢視模式切換">
+      <div class="segmented-control">
+        <button type="button" class="seg-btn active" data-view="both" role="tab" aria-selected="true">全部檢視</button>
+        <button type="button" class="seg-btn" data-view="chart" role="tab" aria-selected="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          僅折線圖
+        </button>
+        <button type="button" class="seg-btn" data-view="list" role="tab" aria-selected="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          僅紀錄清單
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Data Workspace -->
+    <main class="workspace-stack" id="workspaceStack">
+      <!-- Line Chart Card -->
+      <section class="card chart-card" id="chartSection" aria-labelledby="chartHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="chartHeading">體重變化折線圖</h2>
+            <p class="muted-text">勾選下方鸚鵡以比較或單獨檢視體重趨勢</p>
+          </div>
+          <div class="range-pills" role="group" aria-label="時間範圍篩選">
+            <button type="button" class="range-btn" data-range="7">近 7 天</button>
+            <button type="button" class="range-btn active" data-range="30">近 30 天</button>
+            <button type="button" class="range-btn" data-range="90">近 90 天</button>
+            <button type="button" class="range-btn" data-range="all">全部</button>
+          </div>
+        </div>
+
+        <!-- Checkbox Selector for Chart Parrots -->
+        <div class="chart-filter-bar">
+          <div class="chart-filter-header">
+            <span class="filter-label">勾選要顯示折線圖的鸚鵡：</span>
+            <div class="filter-quick-actions">
+              <button type="button" class="link-btn" id="selectAllChartBtn">全選</button>
+              <span class="divider">·</span>
+              <button type="button" class="link-btn" id="clearAllChartBtn">取消全選</button>
+            </div>
+          </div>
+          <div class="parrot-checkbox-list" id="chartParrotCheckboxes" role="group" aria-label="勾選要顯示的鸚鵡">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+
+        <!-- Interactive SVG Chart Area -->
+        <div class="chart-stage" id="chartStage">
+          <svg id="weightChartSvg" class="chart-svg" role="img" aria-label="鸚鵡體重折線圖"></svg>
+          <div class="chart-tooltip hidden" id="chartTooltip" role="tooltip"></div>
+          <div class="chart-empty hidden" id="chartEmptyState">
+            <div class="empty-icon" aria-hidden="true">📈</div>
+            <p id="chartEmptyMessage">尚無可顯示的體重折線圖</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Weight History List Card -->
+      <section class="card list-card" id="listSection" aria-labelledby="listHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="listHeading">體重紀錄清單</h2>
+            <p class="muted-text" id="listSummaryText">共 0 筆紀錄</p>
+          </div>
+          <div class="list-controls">
+            <label class="sr-only" for="listParrotFilter">依鸚鵡篩選</label>
+            <select id="listParrotFilter" class="compact-select">
+              <option value="all">全部鸚鵡</option>
+            </select>
+            <label class="sr-only" for="listSortSelect">排序方式</label>
+            <select id="listSortSelect" class="compact-select">
+              <option value="date-desc">日期：由新到舊</option>
+              <option value="date-asc">日期：由舊到新</option>
+              <option value="weight-desc">體重：由重到輕</option>
+              <option value="weight-asc">體重：由輕到重</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap" id="listTableWrap">
+          <table class="weight-table">
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>鸚鵡</th>
+                <th class="num-col">體重</th>
+                <th class="num-col">與前次變化</th>
+                <th>備註</th>
+                <th class="action-col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="weightListBody">
+              <!-- Rows rendered dynamically -->
+            </tbody>
+          </table>
+        </div>
+
+        <div class="list-empty hidden" id="listEmptyState">
+          <div class="empty-icon" aria-hidden="true">📝</div>
+          <p id="listEmptyMessage">目前還沒有體重紀錄，在上方輸入第一筆體重吧！</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Hidden quick avatar file input for one-click avatar swap on parrot cards -->
+  <input type="file" id="quickAvatarInput" accept="image/*" hidden />
+
+  <!-- Add / Edit Parrot Modal -->
+  <div class="modal-backdrop hidden" id="parrotModal" role="dialog" aria-modal="true" aria-labelledby="parrotModalTitle">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="parrotModalTitle">新增鸚鵡</h3>
+        <button type="button" class="btn-icon" id="closeParrotModalBtn" aria-label="關閉視窗">✕</button>
+      </div>
+      <form id="parrotForm" class="modal-body">
+        <input type="hidden" id="editingParrotId" value="" />
+
+        <!-- Avatar Upload Area -->
+        <div class="avatar-upload-section">
+          <div class="avatar-dropzone" id="avatarDropzone" tabindex="0" role="button" aria-label="上傳鸚鵡大頭貼照片">
+            <img id="modalAvatarPreview" class="modal-avatar-img" alt="大頭貼預覽" />
+            <div class="avatar-overlay">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>更換照片</span>
+            </div>
+          </div>
+          <div class="avatar-upload-controls">
+            <label class="btn btn-secondary btn-sm" for="parrotAvatarInput">選擇照片上傳</label>
+            <input type="file" id="parrotAvatarInput" accept="image/*" hidden />
+            <button type="button" class="btn btn-ghost btn-sm hidden" id="removeAvatarBtn">恢復預設圖示</button>
+            <p class="field-hint">支援 JPG、PNG、WebP，可拖曳圖片至此，會自動裁切為圓形大頭貼。</p>
+          </div>
+        </div>
+
+        <div class="modal-grid">
+          <div class="form-field">
+            <label for="parrotNameInput">鸚鵡名字 <span class="required">*</span></label>
+            <input type="text" id="parrotNameInput" maxlength="24" placeholder="例如：小綠、芒果、球球" required />
+          </div>
+          <div class="form-field">
+            <label for="parrotSpeciesInput">品種（選填）</label>
+            <input type="text" id="parrotSpeciesInput" maxlength="24" placeholder="例如：玄鳳、和尚、小太陽、虎皮" />
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>代表色（折線圖顏色與頭像外框）</label>
+          <div class="color-swatches" id="colorSwatches" role="radiogroup" aria-label="選擇代表色"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger-ghost hidden" id="deleteParrotInModalBtn">刪除此鸚鵡</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-ghost" id="cancelParrotModalBtn">取消</button>
+            <button type="submit" class="btn btn-primary" id="saveParrotBtn">儲存鸚鵡</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
