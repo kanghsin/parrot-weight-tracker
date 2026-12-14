@@ -128,6 +128,15 @@
     syncCrossDeviceTip: document.getElementById("syncCrossDeviceTip"),
     disconnectSyncBtn: document.getElementById("disconnectSyncBtn"),
 
+    unlockModal: document.getElementById("unlockModal"),
+    closeUnlockModalBtn: document.getElementById("closeUnlockModalBtn"),
+    unlockForm: document.getElementById("unlockForm"),
+    unlockPasscodeInput: document.getElementById("unlockPasscodeInput"),
+    unlockErrorText: document.getElementById("unlockErrorText"),
+    unlockSubmitBtn: document.getElementById("unlockSubmitBtn"),
+    openAdvancedSyncFromUnlockBtn: document.getElementById("openAdvancedSyncFromUnlockBtn"),
+    skipUnlockBtn: document.getElementById("skipUnlockBtn"),
+
     toastContainer: document.getElementById("toastContainer"),
   };
 
@@ -330,7 +339,7 @@
     els.openSyncModalBtn.classList.toggle("connected", connected && syncRuntimeStatus !== "error");
 
     if (!connected) {
-      els.headerSyncText.textContent = "☁️ 雲端同步";
+      els.headerSyncText.textContent = DEFAULT_CLOUD_URL ? "🔐 輸入密碼同步" : "☁️ 雲端同步";
       els.modalSyncStatusTitle.textContent = "尚未連線雲端";
       els.modalSyncStatusSub.textContent =
         "目前資料僅暫存於此瀏覽器。設定完成後，體重紀錄與大頭貼會永久保存在您的私人 Google 試算表，換手機或電腦都不會遺失。";
@@ -384,7 +393,9 @@
     }
     if (!data || !data.ok) {
       if (data && data.error === "INVALID_PASSCODE") {
-        throw new Error("同步密碼錯誤，請確認與 Apps Script 內的 SYNC_PASSCODE 一致");
+        const err = new Error("同步密碼錯誤，請確認與 Apps Script 內的 SYNC_PASSCODE 一致");
+        err.code = "INVALID_PASSCODE";
+        throw err;
       }
       throw new Error((data && data.error) || "讀取雲端資料失敗");
     }
@@ -413,7 +424,9 @@
     const data = await res.json();
     if (!data || !data.ok) {
       if (data && data.error === "INVALID_PASSCODE") {
-        throw new Error("同步密碼錯誤，無法寫入雲端");
+        const err = new Error("同步密碼錯誤，無法寫入雲端");
+        err.code = "INVALID_PASSCODE";
+        throw err;
       }
       throw new Error((data && data.error) || "寫入雲端失敗");
     }
@@ -465,7 +478,11 @@
       console.error("Cloud pull failed:", err);
       syncRuntimeStatus = "error";
       renderSyncStatusUI();
-      if (!silent) showToast(err.message || "雲端同步失敗", true);
+      if (err && err.code === "INVALID_PASSCODE") {
+        openUnlockModal("同步密碼不正確或已變更，請重新輸入");
+      } else if (!silent) {
+        showToast(err.message || "雲端同步失敗", true);
+      }
       return false;
     } finally {
       syncInFlight = false;
@@ -492,7 +509,11 @@
         console.error("Cloud push failed:", err);
         syncRuntimeStatus = "error";
         renderSyncStatusUI();
-        showToast(`雲端自動同步失敗：${err.message || "請檢查網路"}`, true);
+        if (err && err.code === "INVALID_PASSCODE") {
+          openUnlockModal("同步密碼不正確或已變更，請重新輸入後即可同步");
+        } else {
+          showToast(`雲端自動同步失敗：${err.message || "請檢查網路"}`, true);
+        }
       } finally {
         syncInFlight = false;
       }
@@ -1186,6 +1207,77 @@
     els.syncModal.classList.add("hidden");
   }
 
+  // Password-Only Unlock Modal Logic
+  function openUnlockModal(errorMessage = "") {
+    els.unlockPasscodeInput.value = "";
+    if (errorMessage) {
+      els.unlockErrorText.textContent = errorMessage;
+      els.unlockErrorText.classList.remove("hidden");
+    } else {
+      els.unlockErrorText.classList.add("hidden");
+    }
+    els.unlockModal.classList.remove("hidden");
+    setTimeout(() => els.unlockPasscodeInput.focus(), 50);
+  }
+
+  function closeUnlockModal() {
+    els.unlockModal.classList.add("hidden");
+  }
+
+  async function connectWithCredentials(url, token) {
+    const cloudData = await fetchCloudState(url, token);
+
+    syncConfig.url = url;
+    syncConfig.token = token;
+    saveSyncConfig();
+
+    const hasRealLocalData = !state.isSampleData && (state.parrots.length > 0 || state.records.length > 0);
+
+    if (cloudData.hasData) {
+      if (hasRealLocalData) {
+        const loadCloud = confirm(
+          `偵測到您的 Google 試算表已有 ${cloudData.parrots.length} 隻鸚鵡、${cloudData.records.length} 筆紀錄。\n\n按「確定」載入雲端資料（建議，不會覆蓋其他裝置紀錄）；\n按「取消」則以目前本機資料覆蓋雲端。`
+        );
+        if (loadCloud) {
+          applyCloudDataToLocal(cloudData);
+          syncConfig.lastSyncedAt = cloudData.updatedAt || new Date().toISOString();
+        } else {
+          const pushRes = await pushCloudState(url, token);
+          syncConfig.lastSyncedAt = pushRes.updatedAt || new Date().toISOString();
+        }
+      } else {
+        applyCloudDataToLocal(cloudData);
+        syncConfig.lastSyncedAt = cloudData.updatedAt || new Date().toISOString();
+      }
+    } else {
+      if (state.isSampleData) {
+        const clearSampleFirst = confirm(
+          "您的 Google 試算表目前是空的！\n\n按「確定」先清空範例資料，建立乾淨的私人雲端紀錄本；\n按「取消」將目前範例資料一併上傳到雲端。"
+        );
+        if (clearSampleFirst) {
+          state.parrots = [];
+          state.records = [];
+          state.selectedChartParrotIds = [];
+          state.isSampleData = false;
+          state.sampleBannerDismissed = true;
+          saveState({ pushCloud: false });
+          renderAll();
+        } else {
+          state.isSampleData = false;
+          state.sampleBannerDismissed = true;
+          saveState({ pushCloud: false });
+          renderAll();
+        }
+      }
+      const pushRes = await pushCloudState(url, token);
+      syncConfig.lastSyncedAt = pushRes.updatedAt || new Date().toISOString();
+    }
+
+    saveSyncConfig();
+    syncRuntimeStatus = "synced";
+    renderSyncStatusUI();
+  }
+
   async function handleModalAvatarFile(file) {
     try {
       const dataUrl = await processAvatarFile(file);
@@ -1227,11 +1319,74 @@
   // Event Bindings
   function bindEvents() {
     els.openAddParrotBtn.addEventListener("click", () => openParrotModal(null));
-    els.openSyncModalBtn.addEventListener("click", openSyncModal);
+    els.openSyncModalBtn.addEventListener("click", () => {
+      if (!isCloudConfigured() && DEFAULT_CLOUD_URL) {
+        openUnlockModal();
+      } else {
+        openSyncModal();
+      }
+    });
     els.closeSyncModalBtn.addEventListener("click", closeSyncModal);
     els.closeSyncFooterBtn.addEventListener("click", closeSyncModal);
     els.syncModal.addEventListener("click", (e) => {
       if (e.target === els.syncModal) closeSyncModal();
+    });
+
+    // Password-only unlock modal events
+    const dismissUnlockForSession = () => {
+      try {
+        sessionStorage.setItem("parrot_unlock_skipped", "1");
+      } catch (_) {}
+      closeUnlockModal();
+    };
+    els.closeUnlockModalBtn.addEventListener("click", dismissUnlockForSession);
+    els.skipUnlockBtn.addEventListener("click", dismissUnlockForSession);
+    els.unlockModal.addEventListener("click", (e) => {
+      if (e.target === els.unlockModal) dismissUnlockForSession();
+    });
+    els.openAdvancedSyncFromUnlockBtn.addEventListener("click", () => {
+      closeUnlockModal();
+      openSyncModal();
+    });
+
+    els.unlockForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const token = els.unlockPasscodeInput.value.trim();
+      if (!token) {
+        els.unlockErrorText.textContent = "請輸入同步密碼";
+        els.unlockErrorText.classList.remove("hidden");
+        els.unlockPasscodeInput.focus();
+        return;
+      }
+
+      const targetUrl = syncConfig.url || DEFAULT_CLOUD_URL;
+      els.unlockErrorText.classList.add("hidden");
+      els.unlockSubmitBtn.disabled = true;
+      els.unlockSubmitBtn.textContent = "驗證並同步中...";
+      syncRuntimeStatus = "syncing";
+      renderSyncStatusUI();
+
+      try {
+        await connectWithCredentials(targetUrl, token);
+        try {
+          sessionStorage.removeItem("parrot_unlock_skipped");
+        } catch (_) {}
+        closeUnlockModal();
+        showToast("已解鎖並同步雲端資料！以後在此裝置開啟會自動同步。");
+      } catch (err) {
+        console.error("Unlock failed:", err);
+        syncRuntimeStatus = isCloudConfigured() ? "error" : "idle";
+        renderSyncStatusUI();
+        els.unlockErrorText.textContent =
+          err && err.code === "INVALID_PASSCODE"
+            ? "同步密碼不正確，請重新輸入"
+            : err.message || "連線失敗，請檢查網路後重試";
+        els.unlockErrorText.classList.remove("hidden");
+        els.unlockPasscodeInput.select();
+      } finally {
+        els.unlockSubmitBtn.disabled = false;
+        els.unlockSubmitBtn.textContent = "解鎖並同步";
+      }
     });
 
     // Copy Apps Script code directly from repo file
@@ -1266,59 +1421,8 @@
       renderSyncStatusUI();
 
       try {
-        const cloudData = await fetchCloudState(url, token);
-
-        syncConfig.url = url;
-        syncConfig.token = token;
-        saveSyncConfig();
-
-        const hasRealLocalData = !state.isSampleData && (state.parrots.length > 0 || state.records.length > 0);
-
-        if (cloudData.hasData) {
-          if (hasRealLocalData) {
-            const loadCloud = confirm(
-              `偵測到您的 Google 試算表已有 ${cloudData.parrots.length} 隻鸚鵡、${cloudData.records.length} 筆紀錄。\n\n按「確定」載入雲端資料（建議，不會覆蓋其他裝置紀錄）；\n按「取消」則以目前本機資料覆蓋雲端。`
-            );
-            if (loadCloud) {
-              applyCloudDataToLocal(cloudData);
-              syncConfig.lastSyncedAt = cloudData.updatedAt || new Date().toISOString();
-            } else {
-              const pushRes = await pushCloudState(url, token);
-              syncConfig.lastSyncedAt = pushRes.updatedAt || new Date().toISOString();
-            }
-          } else {
-            applyCloudDataToLocal(cloudData);
-            syncConfig.lastSyncedAt = cloudData.updatedAt || new Date().toISOString();
-          }
-        } else {
-          // Cloud is empty; push current non-sample data (or ask if sample data)
-          if (state.isSampleData) {
-            const clearSampleFirst = confirm(
-              "您的 Google 試算表目前是空的！\n\n按「確定」先清空範例資料，建立乾淨的私人雲端紀錄本；\n按「取消」將目前範例資料一併上傳到雲端。"
-            );
-            if (clearSampleFirst) {
-              state.parrots = [];
-              state.records = [];
-              state.selectedChartParrotIds = [];
-              state.isSampleData = false;
-              state.sampleBannerDismissed = true;
-              saveState({ pushCloud: false });
-              renderAll();
-            } else {
-              state.isSampleData = false;
-              state.sampleBannerDismissed = true;
-              saveState({ pushCloud: false });
-              renderAll();
-            }
-          }
-          const pushRes = await pushCloudState(url, token);
-          syncConfig.lastSyncedAt = pushRes.updatedAt || new Date().toISOString();
-        }
-
-        saveSyncConfig();
-        syncRuntimeStatus = "synced";
+        await connectWithCredentials(url, token);
         els.syncGuideDetails.open = false;
-        renderSyncStatusUI();
         showToast("Google 試算表雲端同步已啟用！以後資料都會自動永久保存。");
       } catch (err) {
         console.error("Sync setup error:", err);
@@ -1432,6 +1536,7 @@
       if (e.key === "Escape") {
         if (!els.parrotModal.classList.contains("hidden")) closeParrotModal();
         if (!els.syncModal.classList.contains("hidden")) closeSyncModal();
+        if (!els.unlockModal.classList.contains("hidden")) dismissUnlockForSession();
       }
     });
 
@@ -1772,8 +1877,18 @@
     renderAll();
 
     const boundViaLink = await checkCrossDeviceMagicLink();
-    if (!boundViaLink && isCloudConfigured()) {
-      pullFromCloud({ silent: true });
+    if (!boundViaLink) {
+      if (isCloudConfigured()) {
+        pullFromCloud({ silent: true });
+      } else if (DEFAULT_CLOUD_URL) {
+        let skipped = false;
+        try {
+          skipped = sessionStorage.getItem("parrot_unlock_skipped") === "1";
+        } catch (_) {}
+        if (!skipped) {
+          openUnlockModal();
+        }
+      }
     }
   }
 

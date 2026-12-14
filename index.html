@@ -344,6 +344,33 @@
     </div>
   </div>
 
+  <!-- Password-Only Cross-Device Unlock Modal -->
+  <div class="modal-backdrop hidden" id="unlockModal" role="dialog" aria-modal="true" aria-labelledby="unlockModalTitle">
+    <div class="modal-panel modal-panel-compact">
+      <div class="modal-header">
+        <h3 id="unlockModalTitle">🔐 輸入同步密碼</h3>
+        <button type="button" class="btn-icon" id="closeUnlockModalBtn" aria-label="關閉視窗">✕</button>
+      </div>
+      <form id="unlockForm" class="modal-body">
+        <p class="unlock-desc">
+          輸入您設定的同步密碼，即可立即載入並同步您保存在 Google 試算表的鸚鵡大頭貼與全部體重紀錄（此裝置只需輸入一次）。
+        </p>
+        <div class="form-field">
+          <label for="unlockPasscodeInput">同步密碼</label>
+          <input type="password" id="unlockPasscodeInput" placeholder="請輸入您的同步密碼" autocomplete="current-password" required />
+        </div>
+        <div class="unlock-error hidden" id="unlockErrorText" role="alert"></div>
+        <div class="unlock-actions">
+          <button type="submit" class="btn btn-primary btn-block" id="unlockSubmitBtn">解鎖並同步</button>
+          <div class="unlock-secondary-row">
+            <button type="button" class="link-btn" id="openAdvancedSyncFromUnlockBtn">進階設定（更換試算表網址）</button>
+            <button type="button" class="link-btn muted-link" id="skipUnlockBtn">暫時略過</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
