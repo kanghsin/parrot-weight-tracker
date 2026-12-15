@@ -1219,9 +1219,7 @@
     });
 
     els.listSummaryText.textContent = `共 ${rows.length} 筆紀錄`;
-    els.toggleBatchEditBtn.classList.toggle("hidden", rows.length === 0 && !isBatchEditMode);
-    els.toggleBatchEditBtn.classList.toggle("active", isBatchEditMode);
-    els.toggleBatchEditLabel.textContent = isBatchEditMode ? "結束批次編輯" : "批次編輯";
+    els.toggleBatchEditBtn.classList.toggle("hidden", rows.length === 0 || isBatchEditMode);
     els.batchEditBar.classList.toggle("hidden", !isBatchEditMode);
 
     if (rows.length === 0) {
