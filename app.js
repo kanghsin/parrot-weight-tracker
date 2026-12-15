@@ -22,7 +22,7 @@
     parrots: [],
     records: [],
     selectedChartParrotIds: [],
-    chartRange: "30", // "7" | "30" | "90" | "all"
+    chartRange: "all", // "7" | "30" | "90" | "all"
     viewMode: "both", // "both" | "chart" | "list"
     listFilterParrotId: "all",
     listSort: "date-desc",
@@ -30,16 +30,23 @@
     sampleBannerDismissed: false,
   };
 
-  // Cloud Sync State
+  // Cloud Sync State (serialized immediate push queue + revision guard)
   let syncConfig = {
     url: "",
     token: "",
     lastSyncedAt: null,
   };
   let syncRuntimeStatus = "idle"; // "idle" | "syncing" | "synced" | "error"
-  let syncPushTimer = null;
-  let syncInFlight = false;
+  let isPushingCloud = false;
+  let pendingCloudPush = false;
+  let latestPushLabel = "";
+  let isPullingCloud = false;
+  let localRevision = 0;
   let lastPullMs = 0;
+  let syncPillHideTimer = null;
+
+  // Chart width guard to prevent ResizeObserver height loops
+  let lastRenderedChartWidth = 0;
 
   let modalDraftAvatar = null;
   let modalSelectedColor = PALETTE[0];
@@ -67,6 +74,7 @@
     recordParrotPreview: document.getElementById("recordParrotPreview"),
     recordParrotSelect: document.getElementById("recordParrotSelect"),
     recordDateInput: document.getElementById("recordDateInput"),
+    setNowTaiwanBtn: document.getElementById("setNowTaiwanBtn"),
     recordWeightInput: document.getElementById("recordWeightInput"),
     recordNoteInput: document.getElementById("recordNoteInput"),
     saveRecordBtn: document.getElementById("saveRecordBtn"),
@@ -85,6 +93,7 @@
     chartTooltip: document.getElementById("chartTooltip"),
     chartEmptyState: document.getElementById("chartEmptyState"),
     chartEmptyMessage: document.getElementById("chartEmptyMessage"),
+    chartShowAllRangeBtn: document.getElementById("chartShowAllRangeBtn"),
 
     listSummaryText: document.getElementById("listSummaryText"),
     listParrotFilter: document.getElementById("listParrotFilter"),
@@ -137,57 +146,165 @@
     openAdvancedSyncFromUnlockBtn: document.getElementById("openAdvancedSyncFromUnlockBtn"),
     skipUnlockBtn: document.getElementById("skipUnlockBtn"),
 
+    syncFloatingPill: document.getElementById("syncFloatingPill"),
     toastContainer: document.getElementById("toastContainer"),
   };
 
-  // Utilities
+  // ==================== Date & Time Utilities (Taiwan UTC+8) ====================
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
   function generateId(prefix) {
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   }
 
-  function formatDateISO(date) {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, "0");
-    const d = String(date.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
+  // Exact current Taiwan time (Asia/Taipei, UTC+8) formatted for <input type="datetime-local">
+  function getNowTaiwanDateTimeLocal() {
+    try {
+      const fmt = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Taipei",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+      const parts = {};
+      for (const p of fmt.formatToParts(new Date())) {
+        parts[p.type] = p.value;
+      }
+      const hour = parts.hour === "24" ? "00" : parts.hour;
+      if (parts.year && parts.month && parts.day && hour && parts.minute) {
+        return `${parts.year}-${parts.month}-${parts.day}T${hour}:${parts.minute}`;
+      }
+    } catch (_) {
+      // fallback below
+    }
+    const tw = new Date(Date.now() + 8 * 3600000);
+    return `${tw.getUTCFullYear()}-${pad2(tw.getUTCMonth() + 1)}-${pad2(tw.getUTCDate())}T${pad2(tw.getUTCHours())}:${pad2(tw.getUTCMinutes())}`;
   }
 
-  function getTodayISO() {
-    return formatDateISO(new Date());
+  function getTodayTaiwanISO() {
+    return getNowTaiwanDateTimeLocal().slice(0, 10);
   }
 
-  function addDaysISO(baseISO, offsetDays) {
-    const [y, m, d] = baseISO.split("-").map(Number);
-    const dt = new Date(y, m - 1, d);
-    dt.setDate(dt.getDate() + offsetDays);
-    return formatDateISO(dt);
+  function addDaysDateTimeLocal(baseDateISO, offsetDays, hh = 9, mm = 0) {
+    const [y, m, d] = baseDateISO.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+    return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}T${pad2(hh)}:${pad2(mm)}`;
   }
 
-  function parseDateMs(iso) {
-    const [y, m, d] = iso.split("-").map(Number);
-    return new Date(y, m - 1, d).getTime();
+  /**
+   * Robust parser for any stored date/datetime string:
+   * - "2026-12-15T09:16"
+   * - "2026-12-15 09:16" or "2026/12/15 9:16:00"
+   * - "2026-12-15" or "2026/12/5"
+   * - ISO string with timezone e.g. "2026-12-15T01:16:00.000Z" (converted to Taiwan UTC+8)
+   */
+  function parseDateTimeParts(raw) {
+    if (!raw) return null;
+    const str = String(raw).trim();
+    if (!str) return null;
+
+    // 1. ISO with explicit Z or ±HH:MM timezone -> convert to Taiwan UTC+8
+    if (/[Zz]$/.test(str) || /[+-]\d{2}:?\d{2}$/.test(str)) {
+      const parsed = new Date(str);
+      if (!Number.isNaN(parsed.getTime())) {
+        const tw = new Date(parsed.getTime() + 8 * 3600000);
+        return {
+          y: tw.getUTCFullYear(),
+          m: tw.getUTCMonth() + 1,
+          d: tw.getUTCDate(),
+          hh: tw.getUTCHours(),
+          mm: tw.getUTCMinutes(),
+          hasTime: true,
+        };
+      }
+    }
+
+    // 2. Local date or date+time string (supports '-' or '/', 'T' or space)
+    const match = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2})(?::\d{1,2})?)?/);
+    if (match) {
+      const y = Number(match[1]);
+      const m = Number(match[2]);
+      const d = Number(match[3]);
+      const hasTime = match[4] !== undefined && match[5] !== undefined;
+      const hh = hasTime ? Number(match[4]) : 0;
+      const mm = hasTime ? Number(match[5]) : 0;
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+        return { y, m, d, hh, mm, hasTime };
+      }
+    }
+
+    // 3. Fallback Date.parse
+    const fallback = new Date(str);
+    if (!Number.isNaN(fallback.getTime())) {
+      return {
+        y: fallback.getFullYear(),
+        m: fallback.getMonth() + 1,
+        d: fallback.getDate(),
+        hh: fallback.getHours(),
+        mm: fallback.getMinutes(),
+        hasTime: str.includes(":"),
+      };
+    }
+
+    return null;
   }
 
-  function formatShortDate(iso) {
-    const parts = iso.split("-");
-    if (parts.length !== 3) return iso;
-    return `${Number(parts[1])}/${Number(parts[2])}`;
+  // Always returns a consistent numeric timestamp (UTC+8 wall-clock ms) for sorting & chart X axis
+  function parseDateTimeMs(raw) {
+    const p = parseDateTimeParts(raw);
+    if (!p) return NaN;
+    return Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm, 0, 0);
   }
 
-  function formatDateTimeDisplay(isoStr) {
+  // Canonical storage format: "YYYY-MM-DDTHH:mm" (if time present) or "YYYY-MM-DD" (legacy date-only)
+  // Using 'T' keeps Google Sheets from auto-converting the cell into a Date object and stripping time!
+  function normalizeStoredDate(raw) {
+    const p = parseDateTimeParts(raw);
+    if (!p) return String(raw || "").trim();
+    const datePart = `${p.y}-${pad2(p.m)}-${pad2(p.d)}`;
+    return p.hasTime ? `${datePart}T${pad2(p.hh)}:${pad2(p.mm)}` : datePart;
+  }
+
+  // Value for <input type="datetime-local">
+  function toDateTimeLocalInputValue(raw) {
+    const p = parseDateTimeParts(raw);
+    if (!p) return getNowTaiwanDateTimeLocal();
+    return `${p.y}-${pad2(p.m)}-${pad2(p.d)}T${pad2(p.hh)}:${pad2(p.mm)}`;
+  }
+
+  // Human-friendly display for table & tooltips: "2026-12-15 09:16" (or "2026-12-14" if legacy date-only)
+  function formatDateTimeDisplayText(raw) {
+    const p = parseDateTimeParts(raw);
+    if (!p) return String(raw || "");
+    const datePart = `${p.y}-${pad2(p.m)}-${pad2(p.d)}`;
+    return p.hasTime ? `${datePart} ${pad2(p.hh)}:${pad2(p.mm)}` : datePart;
+  }
+
+  function formatShortDateAxis(ms, sameDayOnly) {
+    const dt = new Date(ms);
+    if (sameDayOnly) {
+      return `${pad2(dt.getUTCHours())}:${pad2(dt.getUTCMinutes())}`;
+    }
+    return `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`;
+  }
+
+  function formatSyncTimestamp(isoStr) {
     if (!isoStr) return "";
     const d = new Date(isoStr);
     if (Number.isNaN(d.getTime())) return "";
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    const hh = String(d.getHours()).padStart(2, "0");
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    return `${y}/${m}/${day} ${hh}:${mm}`;
+    const tw = new Date(d.getTime() + 8 * 3600000);
+    return `${tw.getUTCFullYear()}/${pad2(tw.getUTCMonth() + 1)}/${pad2(tw.getUTCDate())} ${pad2(tw.getUTCHours())}:${pad2(tw.getUTCMinutes())}`;
   }
 
   function formatWeight(num) {
-    const rounded = Math.round(num * 10) / 10;
+    const n = Number(num);
+    if (!Number.isFinite(n)) return "0";
+    const rounded = Math.round(n * 10) / 10;
     return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
   }
 
@@ -233,7 +350,27 @@
     }, 2800);
   }
 
-  // Generate cute default SVG parrot avatar in the chosen color
+  function showSyncPill(pillState, text) {
+    if (!els.syncFloatingPill) return;
+    if (syncPillHideTimer) {
+      clearTimeout(syncPillHideTimer);
+      syncPillHideTimer = null;
+    }
+    els.syncFloatingPill.className = `sync-floating-pill state-${pillState}`;
+    els.syncFloatingPill.textContent = text;
+
+    if (pillState === "done") {
+      syncPillHideTimer = setTimeout(() => {
+        els.syncFloatingPill.classList.add("hidden");
+      }, 2400);
+    } else if (pillState === "error") {
+      syncPillHideTimer = setTimeout(() => {
+        els.syncFloatingPill.classList.add("hidden");
+      }, 5000);
+    }
+  }
+
+  // ==================== Avatars ====================
   function createDefaultAvatarDataUrl(color = "#d99b16", label = "") {
     const initial = label ? label.trim().slice(0, 1) : "";
     const svg = `
@@ -256,7 +393,6 @@
     return parrot.avatar || createDefaultAvatarDataUrl(parrot.color || PALETTE[0], parrot.name);
   }
 
-  // Image center-crop and compress to fit comfortably in localStorage AND Google Sheets cell (< 42,000 chars)
   function processAvatarFile(file) {
     return new Promise((resolve, reject) => {
       if (!file || !file.type.startsWith("image/")) {
@@ -300,7 +436,7 @@
     });
   }
 
-  // Sync Config Persistence
+  // ==================== Cloud Sync (Immediate Serialized Queue) ====================
   function loadSyncConfig() {
     try {
       const raw = localStorage.getItem(SYNC_CONFIG_KEY);
@@ -360,10 +496,10 @@
       els.modalSyncDot.classList.add("synced");
       els.headerSyncText.textContent = "☁️ 已雲端同步";
       els.modalSyncStatusTitle.textContent = "已連線至 Google 試算表";
-      const ts = formatDateTimeDisplay(syncConfig.lastSyncedAt);
+      const ts = formatSyncTimestamp(syncConfig.lastSyncedAt);
       els.modalSyncStatusSub.textContent = ts
-        ? `上次同步時間：${ts}（任何修改都會自動同步至雲端）`
-        : "已成功連線，任何修改都會自動同步至您的私人試算表。";
+        ? `上次同步時間：${ts}（所有操作都會即時自動同步至雲端）`
+        : "已成功連線，所有操作都會即時自動同步至您的私人試算表。";
     }
 
     els.manualSyncNowBtn.classList.toggle("hidden", !connected);
@@ -372,7 +508,6 @@
     els.disconnectSyncBtn.classList.toggle("hidden", !connected);
   }
 
-  // Cloud API Calls (Google Apps Script)
   async function fetchCloudState(url, token) {
     const reqUrl = new URL(url);
     if (token) reqUrl.searchParams.set("token", token);
@@ -381,6 +516,7 @@
     const res = await fetch(reqUrl.toString(), {
       method: "GET",
       redirect: "follow",
+      cache: "no-store",
     });
     if (!res.ok) {
       throw new Error(`雲端伺服器回應錯誤 (${res.status})，請確認部署權限已設為「所有人」`);
@@ -409,19 +545,24 @@
       records: state.records,
     });
 
-    // Use text/plain to avoid CORS preflight with Google Apps Script Web App
     const res = await fetch(url, {
       method: "POST",
       redirect: "follow",
       headers: {
         "Content-Type": "text/plain;charset=utf-8",
       },
+      keepalive: body.length < 60000,
       body,
     });
     if (!res.ok) {
       throw new Error(`寫入雲端失敗 (${res.status})`);
     }
-    const data = await res.json();
+    let data;
+    try {
+      data = await res.json();
+    } catch (_) {
+      throw new Error("雲端回傳格式異常");
+    }
     if (!data || !data.ok) {
       if (data && data.error === "INVALID_PASSCODE") {
         const err = new Error("同步密碼錯誤，無法寫入雲端");
@@ -433,20 +574,85 @@
     return data;
   }
 
+  // Immediate serialized cloud push: every single operation syncs right away without race conditions
+  async function pushCloudNow(actionLabel = "") {
+    if (!isCloudConfigured()) return false;
+    if (actionLabel) latestPushLabel = actionLabel;
+
+    if (isPushingCloud) {
+      pendingCloudPush = true;
+      return true;
+    }
+
+    isPushingCloud = true;
+    pendingCloudPush = false;
+    const labelForRun = latestPushLabel;
+    syncRuntimeStatus = "syncing";
+    renderSyncStatusUI();
+    showSyncPill("syncing", labelForRun ? `☁️ 正在同步（${labelForRun}）...` : "☁️ 正在同步至雲端...");
+
+    try {
+      const res = await pushCloudState(syncConfig.url, syncConfig.token);
+      syncConfig.lastSyncedAt = res.updatedAt || new Date().toISOString();
+      saveSyncConfig();
+      syncRuntimeStatus = "synced";
+      renderSyncStatusUI();
+      if (!pendingCloudPush) {
+        showSyncPill("done", "☁️ 已同步至雲端 ✓");
+      }
+      return true;
+    } catch (err) {
+      console.error("Cloud push failed:", err);
+      syncRuntimeStatus = "error";
+      renderSyncStatusUI();
+      showSyncPill("error", `⚠️ 雲端同步失敗：${err.message || "請重試"}`);
+      if (err && err.code === "INVALID_PASSCODE") {
+        openUnlockModal("同步密碼不正確或已變更，請重新輸入後即可同步");
+      } else {
+        showToast(`雲端自動同步失敗：${err.message || "請檢查網路"}`, true);
+      }
+      return false;
+    } finally {
+      isPushingCloud = false;
+      if (pendingCloudPush) {
+        pendingCloudPush = false;
+        pushCloudNow(latestPushLabel);
+      } else {
+        latestPushLabel = "";
+      }
+    }
+  }
+
+  function sanitizeIncomingRecords(rawRecords) {
+    if (!Array.isArray(rawRecords)) return [];
+    return rawRecords
+      .filter((r) => r && r.id && r.parrotId && Number(r.weight) > 0)
+      .map((r) => ({
+        id: String(r.id).trim(),
+        parrotId: String(r.parrotId).trim(),
+        date: normalizeStoredDate(r.date),
+        weight: Math.round(Number(r.weight) * 10) / 10,
+        note: String(r.note || ""),
+        createdAt: Number(r.createdAt) || 0,
+      }));
+  }
+
   function applyCloudDataToLocal(cloudData) {
+    const prevParrotIds = new Set(state.parrots.map((p) => p.id));
     const prevSelected = new Set(state.selectedChartParrotIds);
+
     const parrots = Array.isArray(cloudData.parrots) ? cloudData.parrots : [];
-    const records = Array.isArray(cloudData.records) ? cloudData.records : [];
+    const records = sanitizeIncomingRecords(cloudData.records);
 
     state.parrots = parrots;
     state.records = records;
     state.isSampleData = false;
     state.sampleBannerDismissed = true;
 
-    // Keep previously selected parrots if still valid, otherwise select all
+    // Keep existing selection AND automatically check any brand-new parrot added from another device
     const validIds = parrots.map((p) => p.id);
-    const kept = validIds.filter((id) => prevSelected.has(id));
-    state.selectedChartParrotIds = kept.length > 0 ? kept : validIds;
+    const nextSelected = validIds.filter((id) => prevSelected.has(id) || !prevParrotIds.has(id));
+    state.selectedChartParrotIds = nextSelected.length > 0 ? nextSelected : validIds;
 
     if (state.listFilterParrotId !== "all" && !validIds.includes(state.listFilterParrotId)) {
       state.listFilterParrotId = "all";
@@ -457,14 +663,19 @@
   }
 
   async function pullFromCloud({ silent = false } = {}) {
-    if (!isCloudConfigured() || syncInFlight) return false;
-    syncInFlight = true;
+    if (!isCloudConfigured() || isPullingCloud || isPushingCloud || pendingCloudPush) return false;
+    isPullingCloud = true;
+    const revBeforeFetch = localRevision;
     syncRuntimeStatus = "syncing";
     renderSyncStatusUI();
 
     try {
       const data = await fetchCloudState(syncConfig.url, syncConfig.token);
       lastPullMs = Date.now();
+      // Never overwrite if the user made a newer local edit while this pull was in flight
+      if (localRevision !== revBeforeFetch) {
+        return false;
+      }
       if (data.hasData) {
         applyCloudDataToLocal(data);
       }
@@ -472,7 +683,10 @@
       saveSyncConfig();
       syncRuntimeStatus = "synced";
       renderSyncStatusUI();
-      if (!silent) showToast("已從 Google 試算表同步最新資料！");
+      if (!silent) {
+        showToast("已從 Google 試算表同步最新資料！");
+        showSyncPill("done", "☁️ 已更新為雲端最新資料 ✓");
+      }
       return true;
     } catch (err) {
       console.error("Cloud pull failed:", err);
@@ -485,54 +699,19 @@
       }
       return false;
     } finally {
-      syncInFlight = false;
+      isPullingCloud = false;
     }
   }
 
-  function scheduleCloudPush() {
-    if (!isCloudConfigured()) return;
-    if (syncPushTimer) clearTimeout(syncPushTimer);
-    syncRuntimeStatus = "syncing";
-    renderSyncStatusUI();
-
-    syncPushTimer = setTimeout(async () => {
-      syncPushTimer = null;
-      if (!isCloudConfigured()) return;
-      syncInFlight = true;
-      try {
-        const res = await pushCloudState(syncConfig.url, syncConfig.token);
-        syncConfig.lastSyncedAt = res.updatedAt || new Date().toISOString();
-        saveSyncConfig();
-        syncRuntimeStatus = "synced";
-        renderSyncStatusUI();
-      } catch (err) {
-        console.error("Cloud push failed:", err);
-        syncRuntimeStatus = "error";
-        renderSyncStatusUI();
-        if (err && err.code === "INVALID_PASSCODE") {
-          openUnlockModal("同步密碼不正確或已變更，請重新輸入後即可同步");
-        } else {
-          showToast(`雲端自動同步失敗：${err.message || "請檢查網路"}`, true);
-        }
-      } finally {
-        syncInFlight = false;
-      }
-    }, 600);
-  }
-
-  // Check #sync=<base64url> magic link for 1-click cross-device binding
   async function checkCrossDeviceMagicLink() {
     const hash = window.location.hash || "";
     if (!hash.startsWith("#sync=")) return false;
     const encoded = hash.slice(6).trim();
     if (!encoded) return false;
 
-    // Immediately clean URL hash so token isn't left in address bar
     try {
       history.replaceState(null, "", window.location.pathname + window.location.search);
-    } catch (_) {
-      // ignore
-    }
+    } catch (_) {}
 
     try {
       const parsed = JSON.parse(decodeBase64Url(encoded));
@@ -558,8 +737,11 @@
     }
   }
 
-  // Local Persistence
-  function saveState({ pushCloud = false } = {}) {
+  // ==================== Local Persistence ====================
+  function saveState({ pushCloud = false, syncLabel = "" } = {}) {
+    if (pushCloud) {
+      localRevision += 1;
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (err) {
@@ -567,12 +749,12 @@
       showToast("本機儲存空間已滿，建議開啟雲端同步或減少大頭貼數量。", true);
     }
     if (pushCloud) {
-      scheduleCloudPush();
+      pushCloudNow(syncLabel);
     }
   }
 
   function createSampleState() {
-    const today = getTodayISO();
+    const today = getTodayTaiwanISO();
     const p1Id = generateId("parrot");
     const p2Id = generateId("parrot");
     const p3Id = generateId("parrot");
@@ -584,30 +766,30 @@
     ];
 
     const records = [
-      { id: generateId("rec"), parrotId: p1Id, date: addDaysISO(today, -14), weight: 102.5, note: "早晨飯前", createdAt: Date.now() - 140000 },
-      { id: generateId("rec"), parrotId: p1Id, date: addDaysISO(today, -11), weight: 103.8, note: "", createdAt: Date.now() - 110000 },
-      { id: generateId("rec"), parrotId: p1Id, date: addDaysISO(today, -8), weight: 104.2, note: "食慾很好", createdAt: Date.now() - 80000 },
-      { id: generateId("rec"), parrotId: p1Id, date: addDaysISO(today, -5), weight: 103.5, note: "剛換完尾羽", createdAt: Date.now() - 50000 },
-      { id: generateId("rec"), parrotId: p1Id, date: addDaysISO(today, -2), weight: 105.0, note: "", createdAt: Date.now() - 20000 },
-      { id: generateId("rec"), parrotId: p1Id, date: today, weight: 105.6, note: "精神超好", createdAt: Date.now() - 1000 },
+      { id: generateId("rec"), parrotId: p1Id, date: addDaysDateTimeLocal(today, -14, 8, 30), weight: 102.5, note: "早晨飯前", createdAt: Date.now() - 140000 },
+      { id: generateId("rec"), parrotId: p1Id, date: addDaysDateTimeLocal(today, -11, 9, 0), weight: 103.8, note: "", createdAt: Date.now() - 110000 },
+      { id: generateId("rec"), parrotId: p1Id, date: addDaysDateTimeLocal(today, -8, 8, 45), weight: 104.2, note: "食慾很好", createdAt: Date.now() - 80000 },
+      { id: generateId("rec"), parrotId: p1Id, date: addDaysDateTimeLocal(today, -5, 9, 15), weight: 103.5, note: "剛換完尾羽", createdAt: Date.now() - 50000 },
+      { id: generateId("rec"), parrotId: p1Id, date: addDaysDateTimeLocal(today, -2, 8, 50), weight: 105.0, note: "", createdAt: Date.now() - 20000 },
+      { id: generateId("rec"), parrotId: p1Id, date: addDaysDateTimeLocal(today, 0, 9, 0), weight: 105.6, note: "精神超好", createdAt: Date.now() - 1000 },
 
-      { id: generateId("rec"), parrotId: p2Id, date: addDaysISO(today, -14), weight: 88.0, note: "飯前量測", createdAt: Date.now() - 139000 },
-      { id: generateId("rec"), parrotId: p2Id, date: addDaysISO(today, -10), weight: 89.2, note: "", createdAt: Date.now() - 100000 },
-      { id: generateId("rec"), parrotId: p2Id, date: addDaysISO(today, -6), weight: 88.5, note: "剛洗完澡", createdAt: Date.now() - 60000 },
-      { id: generateId("rec"), parrotId: p2Id, date: addDaysISO(today, -3), weight: 90.1, note: "多吃了小米穗", createdAt: Date.now() - 30000 },
-      { id: generateId("rec"), parrotId: p2Id, date: today, weight: 90.4, note: "", createdAt: Date.now() - 900 },
+      { id: generateId("rec"), parrotId: p2Id, date: addDaysDateTimeLocal(today, -14, 8, 35), weight: 88.0, note: "飯前量測", createdAt: Date.now() - 139000 },
+      { id: generateId("rec"), parrotId: p2Id, date: addDaysDateTimeLocal(today, -10, 9, 10), weight: 89.2, note: "", createdAt: Date.now() - 100000 },
+      { id: generateId("rec"), parrotId: p2Id, date: addDaysDateTimeLocal(today, -6, 18, 20), weight: 88.5, note: "剛洗完澡", createdAt: Date.now() - 60000 },
+      { id: generateId("rec"), parrotId: p2Id, date: addDaysDateTimeLocal(today, -3, 9, 0), weight: 90.1, note: "多吃了小米穗", createdAt: Date.now() - 30000 },
+      { id: generateId("rec"), parrotId: p2Id, date: addDaysDateTimeLocal(today, 0, 9, 5), weight: 90.4, note: "", createdAt: Date.now() - 900 },
 
-      { id: generateId("rec"), parrotId: p3Id, date: addDaysISO(today, -12), weight: 96.0, note: "", createdAt: Date.now() - 120000 },
-      { id: generateId("rec"), parrotId: p3Id, date: addDaysISO(today, -7), weight: 97.4, note: "", createdAt: Date.now() - 70000 },
-      { id: generateId("rec"), parrotId: p3Id, date: addDaysISO(today, -4), weight: 96.8, note: "", createdAt: Date.now() - 40000 },
-      { id: generateId("rec"), parrotId: p3Id, date: addDaysISO(today, -1), weight: 98.2, note: "乖乖站電子秤", createdAt: Date.now() - 10000 },
+      { id: generateId("rec"), parrotId: p3Id, date: addDaysDateTimeLocal(today, -12, 8, 40), weight: 96.0, note: "", createdAt: Date.now() - 120000 },
+      { id: generateId("rec"), parrotId: p3Id, date: addDaysDateTimeLocal(today, -7, 9, 20), weight: 97.4, note: "", createdAt: Date.now() - 70000 },
+      { id: generateId("rec"), parrotId: p3Id, date: addDaysDateTimeLocal(today, -4, 9, 0), weight: 96.8, note: "", createdAt: Date.now() - 40000 },
+      { id: generateId("rec"), parrotId: p3Id, date: addDaysDateTimeLocal(today, -1, 8, 55), weight: 98.2, note: "乖乖站電子秤", createdAt: Date.now() - 10000 },
     ];
 
     return {
       parrots,
       records,
       selectedChartParrotIds: [p1Id, p2Id, p3Id],
-      chartRange: "30",
+      chartRange: "all",
       viewMode: "both",
       listFilterParrotId: "all",
       listSort: "date-desc",
@@ -625,9 +807,13 @@
           state = {
             ...state,
             ...parsed,
+            records: sanitizeIncomingRecords(parsed.records),
           };
           const validIds = new Set(state.parrots.map((p) => p.id));
           state.selectedChartParrotIds = (state.selectedChartParrotIds || []).filter((id) => validIds.has(id));
+          if (state.selectedChartParrotIds.length === 0 && state.parrots.length > 0) {
+            state.selectedChartParrotIds = state.parrots.map((p) => p.id);
+          }
           return;
         }
       }
@@ -638,7 +824,24 @@
     saveState({ pushCloud: false });
   }
 
-  // Computed helpers
+  // ==================== Chronological Sorting & Helpers ====================
+  // Sort strictly by recorded measurement Date + Time (NOT entry creation time!)
+  function compareRecordsByDateAsc(a, b) {
+    const ta = parseDateTimeMs(a.date);
+    const tb = parseDateTimeMs(b.date);
+    const aValid = Number.isFinite(ta);
+    const bValid = Number.isFinite(tb);
+    if (aValid && bValid && ta !== tb) {
+      return ta - tb;
+    }
+    if (aValid !== bValid) {
+      return aValid ? 1 : -1;
+    }
+    const strCmp = String(a.date || "").localeCompare(String(b.date || ""));
+    if (strCmp !== 0) return strCmp;
+    return String(a.id || "").localeCompare(String(b.id || ""));
+  }
+
   function getParrotById(id) {
     return state.parrots.find((p) => p.id === id) || null;
   }
@@ -646,10 +849,7 @@
   function getChronologicalRecordsForParrot(parrotId) {
     return state.records
       .filter((r) => r.parrotId === parrotId)
-      .sort((a, b) => {
-        if (a.date !== b.date) return a.date.localeCompare(b.date);
-        return (a.createdAt || 0) - (b.createdAt || 0);
-      });
+      .sort(compareRecordsByDateAsc);
   }
 
   function computeRecordDeltas() {
@@ -660,7 +860,7 @@
         if (i === 0) {
           deltaMap.set(sorted[i].id, null);
         } else {
-          const diff = Math.round((sorted[i].weight - sorted[i - 1].weight) * 10) / 10;
+          const diff = Math.round((Number(sorted[i].weight) - Number(sorted[i - 1].weight)) * 10) / 10;
           deltaMap.set(sorted[i].id, diff);
         }
       }
@@ -681,7 +881,7 @@
     return `<span class="delta-badge delta-flat">持平 0 g</span>`;
   }
 
-  // Render Functions
+  // ==================== Render Functions ====================
   function renderSampleBanner() {
     const show = state.isSampleData && !state.sampleBannerDismissed;
     els.sampleBanner.classList.toggle("hidden", !show);
@@ -695,7 +895,7 @@
       const records = getChronologicalRecordsForParrot(parrot.id);
       const latest = records.length > 0 ? records[records.length - 1] : null;
       const prev = records.length > 1 ? records[records.length - 2] : null;
-      const delta = latest && prev ? Math.round((latest.weight - prev.weight) * 10) / 10 : null;
+      const delta = latest && prev ? Math.round((Number(latest.weight) - Number(prev.weight)) * 10) / 10 : null;
       const avatarSrc = getParrotAvatarSrc(parrot);
 
       fragments.push(`
@@ -833,19 +1033,18 @@
       return true;
     });
 
+    // Strictly sort by recorded measurement Date + Time (not creation order!)
     rows.sort((a, b) => {
       switch (state.listSort) {
         case "date-asc":
-          if (a.date !== b.date) return a.date.localeCompare(b.date);
-          return (a.createdAt || 0) - (b.createdAt || 0);
+          return compareRecordsByDateAsc(a, b);
         case "weight-desc":
-          return b.weight - a.weight || b.date.localeCompare(a.date);
+          return Number(b.weight) - Number(a.weight) || compareRecordsByDateAsc(b, a);
         case "weight-asc":
-          return a.weight - b.weight || b.date.localeCompare(a.date);
+          return Number(a.weight) - Number(b.weight) || compareRecordsByDateAsc(b, a);
         case "date-desc":
         default:
-          if (a.date !== b.date) return b.date.localeCompare(a.date);
-          return (b.createdAt || 0) - (a.createdAt || 0);
+          return compareRecordsByDateAsc(b, a);
       }
     });
 
@@ -871,7 +1070,7 @@
         const delta = deltaMap.get(rec.id);
         return `
           <tr>
-            <td>${escapeHtml(rec.date)}</td>
+            <td class="date-cell">${escapeHtml(formatDateTimeDisplayText(rec.date))}</td>
             <td>
               <div class="table-parrot-cell">
                 <img class="table-parrot-avatar" src="${avatarSrc}" alt="${escapeHtml(parrot.name)}" style="--parrot-color: ${escapeHtml(parrot.color)};" />
@@ -893,12 +1092,15 @@
       .join("");
   }
 
-  // Interactive SVG Multi-Series Line Chart
+  // ==================== Interactive SVG Multi-Series Line Chart ====================
   function computeNiceTicks(minVal, maxVal, targetCount = 5) {
-    let low = minVal;
-    let high = maxVal;
+    let low = Number(minVal);
+    let high = Number(maxVal);
+    if (!Number.isFinite(low) || !Number.isFinite(high)) {
+      return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
+    }
     if (low === high) {
-      const pad = Math.max(2, Math.round(low * 0.05));
+      const pad = Math.max(2, Math.round(Math.abs(low) * 0.05));
       low = Math.max(0, low - pad);
       high = high + pad;
     } else {
@@ -907,8 +1109,8 @@
       high = high + margin;
     }
 
-    const roughStep = (high - low) / Math.max(2, targetCount - 1);
-    const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep || 1)));
+    const roughStep = Math.max(0.1, (high - low) / Math.max(2, targetCount - 1));
+    const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
     const residual = roughStep / magnitude;
     let niceStep;
     if (residual <= 1) niceStep = 1 * magnitude;
@@ -917,10 +1119,11 @@
     else niceStep = 10 * magnitude;
 
     const niceMin = Math.floor(low / niceStep) * niceStep;
-    const niceMax = Math.ceil(high / niceStep) * niceStep;
+    let niceMax = Math.ceil(high / niceStep) * niceStep;
+    if (niceMax <= niceMin) niceMax = niceMin + niceStep;
 
     const ticks = [];
-    for (let v = niceMin; v <= niceMax + niceStep * 0.01; v += niceStep) {
+    for (let v = niceMin; v <= niceMax + niceStep * 0.01 && ticks.length < 12; v += niceStep) {
       ticks.push(Math.round(v * 100) / 100);
     }
     return { min: niceMin, max: niceMax, ticks };
@@ -932,9 +1135,12 @@
     if (crosshair) crosshair.setAttribute("opacity", "0");
   }
 
-  function renderLineChart() {
+  function renderLineChart(retryCount = 0) {
     hideChartTooltip();
     const svg = els.weightChartSvg;
+    els.chartShowAllRangeBtn.classList.add("hidden");
+
+    if (state.viewMode === "list") return;
 
     if (state.parrots.length === 0) {
       svg.innerHTML = "";
@@ -953,22 +1159,30 @@
       return;
     }
 
-    const allSelectedRecords = state.records.filter((r) => selectedSet.has(r.parrotId));
+    // Build valid chronological points (with finite timestamp & weight)
+    const rawSelectedPoints = state.records
+      .filter((r) => selectedSet.has(r.parrotId))
+      .map((r) => ({
+        ...r,
+        ts: parseDateTimeMs(r.date),
+        w: Number(r.weight),
+      }))
+      .filter((p) => Number.isFinite(p.ts) && Number.isFinite(p.w) && p.w > 0);
+
     let cutoffMs = null;
-    if (state.chartRange !== "all" && allSelectedRecords.length > 0) {
+    if (state.chartRange !== "all" && rawSelectedPoints.length > 0) {
       const days = Number(state.chartRange);
-      const todayMs = parseDateMs(getTodayISO());
-      const latestRecordMs = Math.max(...allSelectedRecords.map((r) => parseDateMs(r.date)));
-      const anchorMs = Math.max(todayMs, latestRecordMs);
-      cutoffMs = anchorMs - (days - 1) * 86400000;
+      const nowTwMs = parseDateTimeMs(getNowTaiwanDateTimeLocal());
+      const latestRecordMs = Math.max(...rawSelectedPoints.map((r) => r.ts));
+      const anchorMs = Math.max(nowTwMs, latestRecordMs);
+      cutoffMs = anchorMs - days * 86400000;
     }
 
     const seriesList = selectedParrots
       .map((parrot) => {
-        const points = getChronologicalRecordsForParrot(parrot.id).filter((r) => {
-          if (cutoffMs === null) return true;
-          return parseDateMs(r.date) >= cutoffMs;
-        });
+        const points = rawSelectedPoints
+          .filter((r) => r.parrotId === parrot.id && (cutoffMs === null || r.ts >= cutoffMs))
+          .sort((a, b) => a.ts - b.ts || String(a.id).localeCompare(String(b.id)));
         return { parrot, points };
       })
       .filter((s) => s.points.length > 0);
@@ -977,54 +1191,68 @@
     if (allPoints.length === 0) {
       svg.innerHTML = "";
       els.chartEmptyState.classList.remove("hidden");
-      els.chartEmptyMessage.textContent =
-        state.chartRange === "all"
-          ? "已勾選的鸚鵡目前還沒有體重紀錄。"
-          : `所選鸚鵡在近 ${state.chartRange} 天內沒有體重紀錄，可試著切換成「全部」。`;
+      if (state.chartRange !== "all" && rawSelectedPoints.length > 0) {
+        els.chartEmptyMessage.textContent = `所選鸚鵡在近 ${state.chartRange} 天內沒有體重紀錄，但較早之前有 ${rawSelectedPoints.length} 筆紀錄。`;
+        els.chartShowAllRangeBtn.classList.remove("hidden");
+      } else {
+        els.chartEmptyMessage.textContent = "已勾選的鸚鵡目前還沒有體重紀錄。";
+      }
+      return;
+    }
+
+    // Wait one frame if container hasn't settled its layout width yet
+    const rect = els.chartStage.getBoundingClientRect();
+    if (rect.width < 10 && retryCount < 3) {
+      requestAnimationFrame(() => renderLineChart(retryCount + 1));
       return;
     }
 
     els.chartEmptyState.classList.add("hidden");
 
-    const rect = els.chartStage.getBoundingClientRect();
-    const width = Math.max(320, Math.floor(rect.width || 720));
+    const width = Math.max(300, Math.floor(rect.width || 720));
+    lastRenderedChartWidth = width;
     const height = width < 560 ? 290 : 350;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.style.height = `${height}px`;
 
     const pad = { top: 20, right: 24, bottom: 42, left: 56 };
-    const plotW = width - pad.left - pad.right;
-    const plotH = height - pad.top - pad.bottom;
+    const plotW = Math.max(100, width - pad.left - pad.right);
+    const plotH = Math.max(100, height - pad.top - pad.bottom);
 
-    const times = allPoints.map((p) => parseDateMs(p.date));
+    const times = allPoints.map((p) => p.ts);
     let minT = Math.min(...times);
     let maxT = Math.max(...times);
     if (minT === maxT) {
-      minT -= 86400000;
-      maxT += 86400000;
+      minT -= 3600000;
+      maxT += 3600000;
     }
-    const xOf = (dateISO) => {
-      const t = parseDateMs(dateISO);
-      return pad.left + ((t - minT) / (maxT - minT)) * plotW;
-    };
+    const tSpan = Math.max(1, maxT - minT);
+    const xOf = (ts) => pad.left + ((ts - minT) / tSpan) * plotW;
 
-    const weights = allPoints.map((p) => p.weight);
+    const weights = allPoints.map((p) => p.w);
     const yScale = computeNiceTicks(Math.min(...weights), Math.max(...weights), 5);
-    const yOf = (w) => {
-      return pad.top + plotH - ((w - yScale.min) / (yScale.max - yScale.min)) * plotH;
-    };
+    const ySpan = Math.max(0.1, yScale.max - yScale.min);
+    const yOf = (w) => pad.top + plotH - ((w - yScale.min) / ySpan) * plotH;
 
-    const uniqueDates = Array.from(new Set(allPoints.map((p) => p.date))).sort();
+    // Determine whether all plotted points are on the exact same calendar day
+    const dayKeys = new Set(allPoints.map((p) => {
+      const dt = new Date(p.ts);
+      return `${dt.getUTCFullYear()}-${dt.getUTCMonth()}-${dt.getUTCDate()}`;
+    }));
+    const sameDayOnly = dayKeys.size === 1;
+
+    // Smart X-axis tick timestamps (evenly spaced without overlap)
+    const uniqueTimestamps = Array.from(new Set(times)).sort((a, b) => a - b);
     const maxXTicks = Math.max(2, Math.min(7, Math.floor(plotW / 85)));
-    let xTickDates = [];
-    if (uniqueDates.length <= maxXTicks) {
-      xTickDates = uniqueDates;
+    let xTickTimestamps = [];
+    if (uniqueTimestamps.length <= maxXTicks) {
+      xTickTimestamps = uniqueTimestamps;
     } else {
       for (let i = 0; i < maxXTicks; i++) {
-        const idx = Math.round((i * (uniqueDates.length - 1)) / (maxXTicks - 1));
-        xTickDates.push(uniqueDates[idx]);
+        const idx = Math.round((i * (uniqueTimestamps.length - 1)) / (maxXTicks - 1));
+        xTickTimestamps.push(uniqueTimestamps[idx]);
       }
-      xTickDates = Array.from(new Set(xTickDates));
+      xTickTimestamps = Array.from(new Set(xTickTimestamps));
     }
 
     const parts = [];
@@ -1038,10 +1266,10 @@
     const axisY = pad.top + plotH;
     parts.push(`<line class="chart-axis-line" x1="${pad.left}" y1="${axisY}" x2="${width - pad.right}" y2="${axisY}" />`);
 
-    for (const dISO of xTickDates) {
-      const x = xOf(dISO);
+    for (const ts of xTickTimestamps) {
+      const x = xOf(ts);
       parts.push(`<line class="chart-axis-line" x1="${x.toFixed(1)}" y1="${axisY}" x2="${x.toFixed(1)}" y2="${axisY + 5}" />`);
-      parts.push(`<text class="chart-axis-label" x="${x.toFixed(1)}" y="${axisY + 22}" text-anchor="middle">${escapeHtml(formatShortDate(dISO))}</text>`);
+      parts.push(`<text class="chart-axis-label" x="${x.toFixed(1)}" y="${axisY + 22}" text-anchor="middle">${escapeHtml(formatShortDateAxis(ts, sameDayOnly))}</text>`);
     }
 
     parts.push(`<line id="chartCrosshair" class="chart-crosshair" x1="0" y1="${pad.top}" x2="0" y2="${axisY}" opacity="0" />`);
@@ -1050,8 +1278,8 @@
 
     for (const { parrot, points } of seriesList) {
       const coords = points.map((pt) => ({
-        x: xOf(pt.date),
-        y: yOf(pt.weight),
+        x: xOf(pt.ts),
+        y: yOf(pt.w),
         pt,
       }));
 
@@ -1059,16 +1287,17 @@
         const dPath = coords
           .map((c, idx) => `${idx === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
           .join(" ");
-        parts.push(`<path class="chart-series-line" d="${dPath}" stroke="${escapeHtml(parrot.color)}" />`);
+        parts.push(`<path class="chart-series-line" d="${dPath}" stroke="${escapeHtml(parrot.color || PALETTE[0])}" />`);
       }
 
       for (const c of coords) {
         const key = c.pt.id;
         pointMetaMap.set(key, { x: c.x, y: c.y, parrot, record: c.pt });
+        const displayTime = formatDateTimeDisplayText(c.pt.date);
         parts.push(`
           <g class="chart-point-group" data-point-id="${escapeHtml(key)}">
-            <circle class="chart-point" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="5" fill="#fffef9" stroke="${escapeHtml(parrot.color)}" stroke-width="2.8" />
-            <circle class="chart-point-hit" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="14" tabindex="0" role="button" aria-label="${escapeHtml(parrot.name)} ${escapeHtml(c.pt.date)} ${formatWeight(c.pt.weight)} 克" />
+            <circle class="chart-point" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="5" fill="#fffef9" stroke="${escapeHtml(parrot.color || PALETTE[0])}" stroke-width="2.8" />
+            <circle class="chart-point-hit" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="15" tabindex="0" role="button" aria-label="${escapeHtml(parrot.name)} ${escapeHtml(displayTime)} ${formatWeight(c.pt.w)} 克" />
           </g>
         `);
       }
@@ -1094,7 +1323,7 @@
           <img class="tooltip-avatar" src="${avatarSrc}" alt="" />
           <div>
             <div class="tooltip-name">${escapeHtml(parrot.name)}</div>
-            <div class="tooltip-date">${escapeHtml(record.date)}</div>
+            <div class="tooltip-date">${escapeHtml(formatDateTimeDisplayText(record.date))}</div>
           </div>
         </div>
         <div class="tooltip-weight">${formatWeight(record.weight)} g</div>
@@ -1138,7 +1367,7 @@
     renderViewMode();
   }
 
-  // Parrot Modal Logic
+  // ==================== Modals ====================
   function renderColorSwatches() {
     els.colorSwatches.innerHTML = PALETTE.map(
       (hex) => `
@@ -1187,7 +1416,6 @@
     els.parrotModal.classList.add("hidden");
   }
 
-  // Sync Modal Logic
   function openSyncModal() {
     els.syncUrlInput.value = syncConfig.url || DEFAULT_CLOUD_URL || "";
     els.syncTokenInput.value = syncConfig.token || "";
@@ -1207,7 +1435,6 @@
     els.syncModal.classList.add("hidden");
   }
 
-  // Password-Only Unlock Modal Logic
   function openUnlockModal(errorMessage = "") {
     els.unlockPasscodeInput.value = "";
     if (errorMessage) {
@@ -1258,16 +1485,11 @@
           state.parrots = [];
           state.records = [];
           state.selectedChartParrotIds = [];
-          state.isSampleData = false;
-          state.sampleBannerDismissed = true;
-          saveState({ pushCloud: false });
-          renderAll();
-        } else {
-          state.isSampleData = false;
-          state.sampleBannerDismissed = true;
-          saveState({ pushCloud: false });
-          renderAll();
         }
+        state.isSampleData = false;
+        state.sampleBannerDismissed = true;
+        saveState({ pushCloud: false });
+        renderAll();
       }
       const pushRes = await pushCloudState(url, token);
       syncConfig.lastSyncedAt = pushRes.updatedAt || new Date().toISOString();
@@ -1289,10 +1511,10 @@
     }
   }
 
-  // Record Editing Helpers
+  // ==================== Record Editing Helpers ====================
   function resetWeightForm() {
     els.editingRecordId.value = "";
-    els.recordDateInput.value = getTodayISO();
+    els.recordDateInput.value = getNowTaiwanDateTimeLocal();
     els.recordWeightInput.value = "";
     els.recordNoteInput.value = "";
     els.saveRecordBtn.textContent = "新增紀錄";
@@ -1306,7 +1528,7 @@
     els.editingRecordId.value = rec.id;
     els.recordParrotSelect.value = rec.parrotId;
     updateRecordParrotPreview();
-    els.recordDateInput.value = rec.date;
+    els.recordDateInput.value = toDateTimeLocalInputValue(rec.date);
     els.recordWeightInput.value = rec.weight;
     els.recordNoteInput.value = rec.note || "";
     els.saveRecordBtn.textContent = "更新紀錄";
@@ -1316,7 +1538,7 @@
     els.recordWeightInput.focus();
   }
 
-  // Event Bindings
+  // ==================== Event Bindings ====================
   function bindEvents() {
     els.openAddParrotBtn.addEventListener("click", () => openParrotModal(null));
     els.openSyncModalBtn.addEventListener("click", () => {
@@ -1330,6 +1552,21 @@
     els.closeSyncFooterBtn.addEventListener("click", closeSyncModal);
     els.syncModal.addEventListener("click", (e) => {
       if (e.target === els.syncModal) closeSyncModal();
+    });
+
+    // Taiwan Now button
+    els.setNowTaiwanBtn.addEventListener("click", () => {
+      const nowTw = getNowTaiwanDateTimeLocal();
+      els.recordDateInput.value = nowTw;
+      showToast(`已填入現在台灣時間：${formatDateTimeDisplayText(nowTw)}`);
+    });
+
+    // Chart empty state "show all" shortcut button
+    els.chartShowAllRangeBtn.addEventListener("click", () => {
+      state.chartRange = "all";
+      saveState({ pushCloud: false });
+      renderRangeButtons();
+      renderLineChart();
     });
 
     // Password-only unlock modal events
@@ -1389,7 +1626,7 @@
       }
     });
 
-    // Copy Apps Script code directly from repo file
+    // Copy Apps Script code
     els.copyGasCodeBtn.addEventListener("click", async () => {
       try {
         const res = await fetch("./google-apps-script.gs");
@@ -1423,7 +1660,7 @@
       try {
         await connectWithCredentials(url, token);
         els.syncGuideDetails.open = false;
-        showToast("Google 試算表雲端同步已啟用！以後資料都會自動永久保存。");
+        showToast("Google 試算表雲端同步已啟用！以後所有操作都會即時同步。");
       } catch (err) {
         console.error("Sync setup error:", err);
         syncRuntimeStatus = "error";
@@ -1460,9 +1697,9 @@
       syncConfig = { url: "", token: "", lastSyncedAt: null };
       syncRuntimeStatus = "idle";
       saveSyncConfig();
-      els.syncUrlInput.value = "";
+      els.syncUrlInput.value = DEFAULT_CLOUD_URL || "";
       els.syncTokenInput.value = "";
-      els.syncGuideDetails.open = true;
+      els.syncGuideDetails.open = !DEFAULT_CLOUD_URL;
       renderSyncStatusUI();
       showToast("已中斷此裝置的雲端同步");
     });
@@ -1496,7 +1733,7 @@
       try {
         const dataUrl = await processAvatarFile(file);
         parrot.avatar = dataUrl;
-        saveState({ pushCloud: true });
+        saveState({ pushCloud: true, syncLabel: `更新「${parrot.name}」大頭貼` });
         renderAll();
         showToast(`已更新「${parrot.name}」的大頭貼！`);
       } catch (err) {
@@ -1514,7 +1751,7 @@
       state.selectedChartParrotIds = [];
       state.isSampleData = false;
       state.sampleBannerDismissed = true;
-      saveState({ pushCloud: true });
+      saveState({ pushCloud: true, syncLabel: "清空範例資料" });
       resetWeightForm();
       renderAll();
       showToast("已清空範例資料，歡迎新增您家的鸚鵡！");
@@ -1595,6 +1832,7 @@
       }
 
       const editId = els.editingParrotId.value;
+      let syncLabel = "";
       if (editId) {
         const parrot = getParrotById(editId);
         if (parrot) {
@@ -1602,6 +1840,7 @@
           parrot.species = species;
           parrot.color = modalSelectedColor;
           parrot.avatar = modalDraftAvatar;
+          syncLabel = `更新「${name}」資料`;
           showToast(`已更新「${name}」的資料`);
         }
       } else {
@@ -1613,12 +1852,15 @@
           avatar: modalDraftAvatar,
         };
         state.parrots.push(newParrot);
-        state.selectedChartParrotIds.push(newParrot.id);
+        if (!state.selectedChartParrotIds.includes(newParrot.id)) {
+          state.selectedChartParrotIds.push(newParrot.id);
+        }
         state.isSampleData = false;
+        syncLabel = `新增鸚鵡「${name}」`;
         showToast(`已新增鸚鵡「${name}」！`);
       }
 
-      saveState({ pushCloud: true });
+      saveState({ pushCloud: true, syncLabel });
       closeParrotModal();
       renderAll();
     });
@@ -1642,7 +1884,7 @@
         resetWeightForm();
       }
 
-      saveState({ pushCloud: true });
+      saveState({ pushCloud: true, syncLabel: `刪除「${parrot.name}」` });
       closeParrotModal();
       renderAll();
       showToast(`已刪除「${parrot.name}」`);
@@ -1654,7 +1896,7 @@
     els.weightForm.addEventListener("submit", (e) => {
       e.preventDefault();
       const parrotId = els.recordParrotSelect.value;
-      const date = els.recordDateInput.value;
+      const rawDate = els.recordDateInput.value;
       const weight = parseFloat(els.recordWeightInput.value);
       const note = els.recordNoteInput.value.trim();
 
@@ -1662,8 +1904,8 @@
         showToast("請先新增並選擇一隻鸚鵡", true);
         return;
       }
-      if (!date) {
-        showToast("請選擇量測日期", true);
+      if (!rawDate || !Number.isFinite(parseDateTimeMs(rawDate))) {
+        showToast("請選擇有效的量測日期與時間", true);
         return;
       }
       if (isNaN(weight) || weight <= 0 || weight > 5000) {
@@ -1671,36 +1913,41 @@
         return;
       }
 
+      const normalizedDate = normalizeStoredDate(rawDate);
       const roundedWeight = Math.round(weight * 10) / 10;
       const editRecId = els.editingRecordId.value;
+      const parrot = getParrotById(parrotId);
+      let syncLabel = "";
 
       if (editRecId) {
         const rec = state.records.find((r) => r.id === editRecId);
         if (rec) {
           rec.parrotId = parrotId;
-          rec.date = date;
+          rec.date = normalizedDate;
           rec.weight = roundedWeight;
           rec.note = note;
+          syncLabel = `更新 ${parrot.name} 體重`;
           showToast("體重紀錄已更新");
         }
       } else {
         state.records.push({
           id: generateId("rec"),
           parrotId,
-          date,
+          date: normalizedDate,
           weight: roundedWeight,
           note,
           createdAt: Date.now(),
         });
         state.isSampleData = false;
-        if (state.selectedChartParrotIds.length === 0) {
+        // Make sure this parrot is checked on chart so user immediately sees their new data point
+        if (!state.selectedChartParrotIds.includes(parrotId)) {
           state.selectedChartParrotIds.push(parrotId);
         }
-        const parrot = getParrotById(parrotId);
+        syncLabel = `新增 ${parrot.name} 體重`;
         showToast(`已記錄 ${parrot.name}：${formatWeight(roundedWeight)} g`);
       }
 
-      saveState({ pushCloud: true });
+      saveState({ pushCloud: true, syncLabel });
       resetWeightForm();
       renderAll();
     });
@@ -1783,7 +2030,7 @@
         if (!confirm("確定要刪除這筆體重紀錄嗎？")) return;
         state.records = state.records.filter((r) => r.id !== id);
         if (els.editingRecordId.value === id) resetWeightForm();
-        saveState({ pushCloud: true });
+        saveState({ pushCloud: true, syncLabel: "刪除體重紀錄" });
         renderAll();
         showToast("已刪除體重紀錄");
       }
@@ -1801,7 +2048,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `parrot-weights-${getTodayISO()}.json`;
+      a.download = `parrot-weights-${getTodayTaiwanISO()}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1823,12 +2070,12 @@
             return;
           }
           state.parrots = data.parrots;
-          state.records = data.records;
+          state.records = sanitizeIncomingRecords(data.records);
           state.selectedChartParrotIds = data.parrots.map((p) => p.id);
           state.listFilterParrotId = "all";
           state.isSampleData = false;
           state.sampleBannerDismissed = true;
-          saveState({ pushCloud: true });
+          saveState({ pushCloud: true, syncLabel: "匯入 JSON 備份" });
           resetWeightForm();
           renderAll();
           showToast("備份資料匯入成功！");
@@ -1841,22 +2088,34 @@
       reader.readAsText(file);
     });
 
-    // Refresh from cloud when returning to tab
+    // Refresh from cloud when returning to tab (never interrupts active push)
     document.addEventListener("visibilitychange", () => {
       if (
         document.visibilityState === "visible" &&
         isCloudConfigured() &&
-        !syncPushTimer &&
-        Date.now() - lastPullMs > 30000
+        !isPushingCloud &&
+        !pendingCloudPush &&
+        Date.now() - lastPullMs > 15000
       ) {
         pullFromCloud({ silent: true });
       }
     });
 
-    // Responsive chart redraw
+    // Warn if user tries to close tab while a large cloud upload is still in flight
+    window.addEventListener("beforeunload", (e) => {
+      if (isPushingCloud || pendingCloudPush) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
+
+    // Responsive chart redraw (ONLY when width actually changes to prevent ResizeObserver loop)
     if (typeof ResizeObserver !== "undefined") {
-      const observer = new ResizeObserver(() => {
-        if (state.viewMode !== "list") {
+      const observer = new ResizeObserver((entries) => {
+        if (state.viewMode === "list") return;
+        const entry = entries[0];
+        const newWidth = Math.floor((entry && entry.contentRect && entry.contentRect.width) || 0);
+        if (newWidth >= 50 && Math.abs(newWidth - lastRenderedChartWidth) >= 2) {
           renderLineChart();
         }
       });
@@ -1868,11 +2127,11 @@
     }
   }
 
-  // Init
+  // ==================== Init ====================
   async function init() {
     loadSyncConfig();
     loadState();
-    els.recordDateInput.value = getTodayISO();
+    els.recordDateInput.value = getNowTaiwanDateTimeLocal();
     bindEvents();
     renderAll();
 

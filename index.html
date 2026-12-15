@@ -94,8 +94,11 @@
           </div>
         </div>
         <div class="form-field field-date">
-          <label for="recordDateInput">量測日期</label>
-          <input type="date" id="recordDateInput" required />
+          <div class="label-with-action">
+            <label for="recordDateInput">量測日期與時間</label>
+            <button type="button" class="btn-now-time" id="setNowTaiwanBtn" title="自動填入現在的台灣時間 (UTC+8)">🕒 現在時間</button>
+          </div>
+          <input type="datetime-local" id="recordDateInput" required />
         </div>
         <div class="form-field field-weight">
           <label for="recordWeightInput">體重 (g)</label>
@@ -141,9 +144,9 @@
           </div>
           <div class="range-pills" role="group" aria-label="時間範圍篩選">
             <button type="button" class="range-btn" data-range="7">近 7 天</button>
-            <button type="button" class="range-btn active" data-range="30">近 30 天</button>
+            <button type="button" class="range-btn" data-range="30">近 30 天</button>
             <button type="button" class="range-btn" data-range="90">近 90 天</button>
-            <button type="button" class="range-btn" data-range="all">全部</button>
+            <button type="button" class="range-btn active" data-range="all">全部</button>
           </div>
         </div>
 
@@ -169,6 +172,7 @@
           <div class="chart-empty hidden" id="chartEmptyState">
             <div class="empty-icon" aria-hidden="true">📈</div>
             <p id="chartEmptyMessage">尚無可顯示的體重折線圖</p>
+            <button type="button" class="btn btn-secondary btn-sm hidden" id="chartShowAllRangeBtn">切換為「全部」時間範圍</button>
           </div>
         </div>
       </section>
@@ -199,7 +203,7 @@
           <table class="weight-table">
             <thead>
               <tr>
-                <th>日期</th>
+                <th>日期時間</th>
                 <th>鸚鵡</th>
                 <th class="num-col">體重</th>
                 <th class="num-col">與前次變化</th>
@@ -370,6 +374,9 @@
       </form>
     </div>
   </div>
+
+  <!-- Floating Live Cloud Sync Pill -->
+  <div class="sync-floating-pill hidden" id="syncFloatingPill" role="status" aria-live="polite"></div>
 
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>

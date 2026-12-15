@@ -103,7 +103,13 @@ function readState() {
 
       let dateStr = "";
       if (row[1] instanceof Date) {
-        dateStr = Utilities.formatDate(row[1], Session.getScriptTimeZone(), "yyyy-MM-dd");
+        const hh = Utilities.formatDate(row[1], "Asia/Taipei", "HH");
+        const mm = Utilities.formatDate(row[1], "Asia/Taipei", "mm");
+        if (hh === "00" && mm === "00") {
+          dateStr = Utilities.formatDate(row[1], "Asia/Taipei", "yyyy-MM-dd");
+        } else {
+          dateStr = Utilities.formatDate(row[1], "Asia/Taipei", "yyyy-MM-dd'T'HH:mm");
+        }
       } else {
         dateStr = String(row[1] || "").trim();
       }
@@ -181,6 +187,9 @@ function writeState(payload) {
     });
 
     recordSheet.clearContents();
+    if (recordRows.length > 1) {
+      recordSheet.getRange(2, 2, recordRows.length - 1, 1).setNumberFormat("@");
+    }
     recordSheet.getRange(1, 1, recordRows.length, RECORD_HEADERS.length).setValues(recordRows);
 
     const metaRows = [

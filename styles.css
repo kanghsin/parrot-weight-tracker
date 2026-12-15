@@ -599,9 +599,40 @@ a:hover {
 /* Quick Weight Record Form */
 .weight-form {
   display: grid;
-  grid-template-columns: 1.5fr 1fr 0.85fr 1.25fr auto;
+  grid-template-columns: 1.35fr 1.35fr 0.8fr 1.15fr auto;
   gap: 12px;
   align-items: end;
+}
+
+.label-with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.btn-now-time {
+  border: 1px solid var(--border-strong);
+  background: var(--primary-soft);
+  color: var(--accent-text);
+  border-radius: var(--radius-pill);
+  padding: 2px 9px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.4;
+  transition: background-color 0.14s ease, transform 0.1s ease;
+  white-space: nowrap;
+}
+
+.btn-now-time:hover {
+  background: var(--primary);
+  color: var(--primary-ink);
+  border-color: var(--primary-border);
+}
+
+.btn-now-time:active {
+  transform: scale(0.96);
 }
 
 .form-field {
@@ -623,6 +654,7 @@ a:hover {
 
 .form-field input[type="text"],
 .form-field input[type="date"],
+.form-field input[type="datetime-local"],
 .form-field input[type="number"],
 .form-field input[type="url"],
 .form-field input[type="password"],
@@ -1096,6 +1128,11 @@ a:hover {
   white-space: nowrap;
 }
 
+.weight-table .date-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .table-parrot-cell {
   display: inline-flex;
   align-items: center;
@@ -1474,6 +1511,44 @@ a:hover {
   line-height: 1.5;
 }
 
+/* Floating Live Sync Pill */
+.sync-floating-pill {
+  position: fixed;
+  bottom: 22px;
+  left: 22px;
+  z-index: 190;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 15px;
+  border-radius: var(--radius-pill);
+  font-size: 0.84rem;
+  font-weight: 600;
+  background: var(--bg-card);
+  color: var(--text-main);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  animation: toastIn 0.18s ease-out;
+}
+
+.sync-floating-pill.state-syncing {
+  background: #fff7d6;
+  border-color: var(--primary-border);
+  color: #6b4905;
+}
+
+.sync-floating-pill.state-done {
+  background: #ecf9f1;
+  border-color: #9ed9b6;
+  color: #1f5c39;
+}
+
+.sync-floating-pill.state-error {
+  background: var(--danger-soft);
+  border-color: rgba(196, 69, 54, 0.4);
+  color: var(--danger);
+}
+
 /* Toast */
 .toast-container {
   position: fixed;
@@ -1512,7 +1587,7 @@ a:hover {
 }
 
 /* Responsive */
-@media (max-width: 940px) {
+@media (max-width: 1040px) {
   .weight-form {
     grid-template-columns: 1fr 1fr;
   }
