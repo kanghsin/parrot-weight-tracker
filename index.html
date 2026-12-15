@@ -34,7 +34,8 @@
       <div class="header-actions">
         <button type="button" class="btn btn-sync btn-sm" id="openSyncModalBtn" title="設定 Google 試算表永久雲端同步">
           <span class="sync-dot" id="headerSyncDot" aria-hidden="true"></span>
-          <span id="headerSyncText">☁️ 雲端同步</span>
+          <svg class="btn-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+          <span id="headerSyncText">雲端同步</span>
         </button>
         <button type="button" class="btn btn-ghost btn-sm" id="exportDataBtn" title="匯出 JSON 備份">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -85,7 +86,10 @@
           <h2 id="recordHeading">快速記錄體重</h2>
           <div class="mini-segmented" role="tablist" aria-label="記錄模式切換">
             <button type="button" class="mini-seg-btn active" data-record-mode="single" role="tab" aria-selected="true">單筆新增</button>
-            <button type="button" class="mini-seg-btn" data-record-mode="batch" role="tab" aria-selected="false">⚡ 批次新增（多隻）</button>
+            <button type="button" class="mini-seg-btn" data-record-mode="batch" role="tab" aria-selected="false">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              <span>批次新增</span>
+            </button>
           </div>
         </div>
         <span class="muted-text" id="recordFormHint">選擇鸚鵡並輸入今日克數</span>
@@ -104,7 +108,10 @@
         <div class="form-field field-date">
           <div class="label-with-action">
             <label for="recordDateInput">量測日期與時間</label>
-            <button type="button" class="btn-now-time" id="setNowTaiwanBtn" title="自動填入現在的台灣時間 (UTC+8)">🕒 現在時間</button>
+            <button type="button" class="btn-now-time" id="setNowTaiwanBtn" title="自動填入現在的台灣時間 (UTC+8)">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span>現在時間</span>
+            </button>
           </div>
           <input type="datetime-local" id="recordDateInput" required />
         </div>
@@ -131,7 +138,10 @@
           <div class="form-field">
             <div class="label-with-action">
               <label for="batchDateInput">共用量測日期與時間</label>
-              <button type="button" class="btn-now-time" id="setBatchNowTaiwanBtn" title="自動填入現在的台灣時間 (UTC+8)">🕒 現在時間</button>
+              <button type="button" class="btn-now-time" id="setBatchNowTaiwanBtn" title="自動填入現在的台灣時間 (UTC+8)">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                <span>現在時間</span>
+              </button>
             </div>
             <input type="datetime-local" id="batchDateInput" required />
           </div>
@@ -233,20 +243,29 @@
               <option value="weight-desc">體重：由重到輕</option>
               <option value="weight-asc">體重：由輕到重</option>
             </select>
-            <button type="button" class="btn btn-secondary btn-sm" id="toggleBatchEditBtn">✏️ 批次編輯</button>
+            <button type="button" class="btn-toolbar-action" id="toggleBatchEditBtn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              <span id="toggleBatchEditLabel">批次編輯</span>
+            </button>
           </div>
         </div>
 
         <!-- Batch Edit Action Toolbar -->
         <div class="batch-edit-bar hidden" id="batchEditBar">
           <div class="batch-edit-info">
-            <span class="sample-badge">批次編輯中</span>
-            <span id="batchEditStatusText">可直接修改下方多筆日期時間、鸚鵡、體重與備註，改完按右側「儲存全部修改」。</span>
+            <span class="batch-mode-dot" aria-hidden="true"></span>
+            <span id="batchEditStatusText">可直接修改多筆紀錄，完成後點擊「儲存修改」。</span>
           </div>
           <div class="batch-edit-actions">
-            <button type="button" class="btn btn-danger-ghost btn-sm hidden" id="batchDeleteSelectedBtn">🗑️ 刪除已勾選 (0)</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm hidden" id="batchDeleteSelectedBtn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+              <span id="batchDeleteSelectedLabel">刪除已勾選 (0)</span>
+            </button>
             <button type="button" class="btn btn-ghost btn-sm" id="cancelBatchEditBtn">取消</button>
-            <button type="button" class="btn btn-primary btn-sm" id="saveBatchEditBtn">💾 儲存全部修改</button>
+            <button type="button" class="btn btn-primary btn-sm" id="saveBatchEditBtn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              <span id="saveBatchEditLabel">儲存修改</span>
+            </button>
           </div>
         </div>
 

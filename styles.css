@@ -184,6 +184,14 @@ a:hover {
   background: var(--primary-hover);
 }
 
+.btn-primary:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border-color: var(--border);
+  box-shadow: none;
+  opacity: 1;
+}
+
 .btn-secondary {
   background: var(--primary-soft);
   color: var(--accent-text);
@@ -613,11 +621,14 @@ a:hover {
 }
 
 .mini-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: none;
   background: transparent;
-  padding: 4px 12px;
+  padding: 5px 12px;
   border-radius: var(--radius-pill);
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: var(--text-secondary);
   cursor: pointer;
@@ -739,6 +750,38 @@ a:hover {
   padding-top: 4px;
 }
 
+/* Toolbar action button aligned with 36px selects */
+.btn-toolbar-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-main);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-toolbar-action:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary-ink);
+}
+
+.btn-toolbar-action.active {
+  background: var(--primary);
+  border-color: var(--primary-border);
+  color: var(--primary-ink);
+  box-shadow: 0 1px 4px rgba(217, 155, 22, 0.2);
+}
+
 /* Batch Edit Toolbar & Inline Table Inputs */
 .batch-edit-bar {
   display: flex;
@@ -746,11 +789,11 @@ a:hover {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 11px 14px;
+  padding: 10px 14px;
   margin-bottom: 14px;
   border-radius: var(--radius-md);
-  background: #fff6cf;
-  border: 1px solid #ebd37d;
+  background: #fffcf0;
+  border: 1px solid var(--border-strong);
 }
 
 .batch-edit-info {
@@ -759,7 +802,16 @@ a:hover {
   gap: 9px;
   flex-wrap: wrap;
   font-size: 0.84rem;
-  color: #5c4410;
+  color: var(--text-secondary);
+}
+
+.batch-mode-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--primary-border);
+  box-shadow: 0 0 0 3px rgba(246, 206, 85, 0.35);
+  flex-shrink: 0;
 }
 
 .batch-edit-actions {
@@ -843,21 +895,24 @@ a:hover {
 }
 
 .btn-now-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 1px solid var(--border-strong);
-  background: var(--primary-soft);
-  color: var(--accent-text);
+  background: #ffffff;
+  color: var(--text-secondary);
   border-radius: var(--radius-pill);
   padding: 2px 9px;
-  font-size: 0.74rem;
-  font-weight: 700;
+  font-size: 0.75rem;
+  font-weight: 600;
   cursor: pointer;
-  line-height: 1.4;
-  transition: background-color 0.14s ease, transform 0.1s ease;
+  line-height: 1.45;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
   white-space: nowrap;
 }
 
 .btn-now-time:hover {
-  background: var(--primary);
+  background: var(--primary-soft);
   color: var(--primary-ink);
   border-color: var(--primary-border);
 }

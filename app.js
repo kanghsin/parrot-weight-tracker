@@ -116,11 +116,14 @@
     listParrotFilter: document.getElementById("listParrotFilter"),
     listSortSelect: document.getElementById("listSortSelect"),
     toggleBatchEditBtn: document.getElementById("toggleBatchEditBtn"),
+    toggleBatchEditLabel: document.getElementById("toggleBatchEditLabel"),
     batchEditBar: document.getElementById("batchEditBar"),
     batchEditStatusText: document.getElementById("batchEditStatusText"),
     batchDeleteSelectedBtn: document.getElementById("batchDeleteSelectedBtn"),
+    batchDeleteSelectedLabel: document.getElementById("batchDeleteSelectedLabel"),
     cancelBatchEditBtn: document.getElementById("cancelBatchEditBtn"),
     saveBatchEditBtn: document.getElementById("saveBatchEditBtn"),
+    saveBatchEditLabel: document.getElementById("saveBatchEditLabel"),
     listTableWrap: document.getElementById("listTableWrap"),
     weightTableHead: document.getElementById("weightTableHead"),
     weightListBody: document.getElementById("weightListBody"),
@@ -500,26 +503,26 @@
     els.openSyncModalBtn.classList.toggle("connected", connected && syncRuntimeStatus !== "error");
 
     if (!connected) {
-      els.headerSyncText.textContent = DEFAULT_CLOUD_URL ? "🔐 輸入密碼同步" : "☁️ 雲端同步";
+      els.headerSyncText.textContent = DEFAULT_CLOUD_URL ? "輸入密碼同步" : "雲端同步";
       els.modalSyncStatusTitle.textContent = "尚未連線雲端";
       els.modalSyncStatusSub.textContent =
         "目前資料僅暫存於此瀏覽器。設定完成後，體重紀錄與大頭貼會永久保存在您的私人 Google 試算表，換手機或電腦都不會遺失。";
     } else if (syncRuntimeStatus === "syncing") {
       els.headerSyncDot.classList.add("syncing");
       els.modalSyncDot.classList.add("syncing");
-      els.headerSyncText.textContent = "☁️ 同步中...";
+      els.headerSyncText.textContent = "同步中...";
       els.modalSyncStatusTitle.textContent = "正在與 Google 試算表同步...";
       els.modalSyncStatusSub.textContent = "請稍候片刻，正在傳輸最新體重與大頭貼資料。";
     } else if (syncRuntimeStatus === "error") {
       els.headerSyncDot.classList.add("error");
       els.modalSyncDot.classList.add("error");
-      els.headerSyncText.textContent = "☁️ 同步異常";
+      els.headerSyncText.textContent = "同步異常";
       els.modalSyncStatusTitle.textContent = "雲端連線失敗";
       els.modalSyncStatusSub.textContent = "請確認網路連線、部署網址（/exec）及同步密碼是否正確，或點擊「立即從雲端更新」重試。";
     } else {
       els.headerSyncDot.classList.add("synced");
       els.modalSyncDot.classList.add("synced");
-      els.headerSyncText.textContent = "☁️ 已雲端同步";
+      els.headerSyncText.textContent = "已雲端同步";
       els.modalSyncStatusTitle.textContent = "已連線至 Google 試算表";
       const ts = formatSyncTimestamp(syncConfig.lastSyncedAt);
       els.modalSyncStatusSub.textContent = ts
@@ -1155,14 +1158,14 @@
     const dirtyCount = countDirtyBatchEdits();
     const selectedCount = batchDeleteSelectedIds.size;
 
-    els.saveBatchEditBtn.textContent = dirtyCount > 0 ? `💾 儲存修改 (${dirtyCount} 筆)` : "💾 儲存全部修改";
+    els.saveBatchEditLabel.textContent = dirtyCount > 0 ? `儲存修改 (${dirtyCount} 筆)` : "儲存修改";
     els.batchEditStatusText.textContent =
       dirtyCount > 0
         ? `已修改 ${dirtyCount} 筆紀錄，按右側「儲存修改」會一次寫入並同步至雲端。`
-        : "可直接修改下方多筆日期時間、鸚鵡、體重與備註，改完按右側「儲存全部修改」。";
+        : "可直接修改多筆日期時間、鸚鵡、體重與備註，改完按右側「儲存修改」。";
 
     els.batchDeleteSelectedBtn.classList.toggle("hidden", selectedCount === 0);
-    els.batchDeleteSelectedBtn.textContent = `🗑️ 刪除已勾選 (${selectedCount})`;
+    els.batchDeleteSelectedLabel.textContent = `刪除已勾選 (${selectedCount})`;
   }
 
   function enterBatchEditMode() {
@@ -1217,7 +1220,8 @@
 
     els.listSummaryText.textContent = `共 ${rows.length} 筆紀錄`;
     els.toggleBatchEditBtn.classList.toggle("hidden", rows.length === 0 && !isBatchEditMode);
-    els.toggleBatchEditBtn.textContent = isBatchEditMode ? "退出批次編輯" : "✏️ 批次編輯";
+    els.toggleBatchEditBtn.classList.toggle("active", isBatchEditMode);
+    els.toggleBatchEditLabel.textContent = isBatchEditMode ? "結束批次編輯" : "批次編輯";
     els.batchEditBar.classList.toggle("hidden", !isBatchEditMode);
 
     if (rows.length === 0) {
