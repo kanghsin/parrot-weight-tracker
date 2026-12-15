@@ -173,6 +173,11 @@ a:hover {
   font-size: 0.84rem;
 }
 
+.btn-xs {
+  padding: 3px 10px;
+  font-size: 0.78rem;
+}
+
 .btn-primary {
   background: var(--primary);
   color: var(--primary-ink);
@@ -1063,6 +1068,102 @@ a:hover {
 }
 
 /* Chart Section */
+.chart-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-zoom-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 33px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-zoom-toggle:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary-ink);
+}
+
+.btn-zoom-toggle.active {
+  background: var(--primary);
+  border-color: var(--primary-border);
+  color: var(--primary-ink);
+  box-shadow: 0 1px 4px rgba(217, 155, 22, 0.22);
+}
+
+.chart-zoom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 13px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background: #fffcf0;
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.zoom-hint {
+  line-height: 1.4;
+}
+
+.zoom-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.zoom-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.zoom-step-btn:hover:not(:disabled) {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+.zoom-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.zoom-level-badge {
+  min-width: 42px;
+  text-align: center;
+  font-family: "Plus Jakarta Sans", "Noto Sans TC", sans-serif;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
 .range-pills {
   display: inline-flex;
   background: var(--bg-subtle);
@@ -1223,6 +1324,21 @@ a:hover {
   position: relative;
   width: 100%;
   min-height: 340px;
+}
+
+.chart-stage.zoom-enabled {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: zoom-in;
+}
+
+.chart-stage.zoom-enabled.is-zoomed {
+  cursor: grab;
+}
+
+.chart-stage.zoom-enabled.is-panning {
+  cursor: grabbing;
 }
 
 .chart-svg {

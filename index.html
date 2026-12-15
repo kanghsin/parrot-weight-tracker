@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261215b" />
+  <link rel="stylesheet" href="styles.css?v=20261215c" />
 </head>
 <body>
   <div class="app-shell">
@@ -189,11 +189,32 @@
             <h2 id="chartHeading">體重變化折線圖</h2>
             <p class="muted-text">勾選下方鸚鵡以比較或單獨檢視體重趨勢</p>
           </div>
-          <div class="range-pills" role="group" aria-label="時間範圍篩選">
-            <button type="button" class="range-btn" data-range="7">近 7 天</button>
-            <button type="button" class="range-btn" data-range="30">近 30 天</button>
-            <button type="button" class="range-btn" data-range="90">近 90 天</button>
-            <button type="button" class="range-btn active" data-range="all">全部</button>
+          <div class="chart-header-controls">
+            <div class="range-pills" role="group" aria-label="時間範圍篩選">
+              <button type="button" class="range-btn" data-range="7">近 7 天</button>
+              <button type="button" class="range-btn" data-range="30">近 30 天</button>
+              <button type="button" class="range-btn" data-range="90">近 90 天</button>
+              <button type="button" class="range-btn active" data-range="all">全部</button>
+            </div>
+            <button type="button" class="btn-zoom-toggle" id="toggleChartZoomBtn" aria-pressed="false" title="開啟後可用滑鼠滾輪或手機雙指縮放折線圖">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+              <span id="toggleChartZoomLabel">啟用縮放</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Zoom Control Bar (shown only when zoom mode is enabled) -->
+        <div class="chart-zoom-bar hidden" id="chartZoomBar">
+          <span class="zoom-hint">滾輪或雙指可縮放折線圖，放大後可左右拖曳平移</span>
+          <div class="zoom-actions">
+            <button type="button" class="zoom-step-btn" id="chartZoomOutBtn" aria-label="縮小折線圖" title="縮小">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <span class="zoom-level-badge" id="chartZoomLevel">1.0x</span>
+            <button type="button" class="zoom-step-btn" id="chartZoomInBtn" aria-label="放大折線圖" title="放大">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button type="button" class="btn btn-ghost btn-xs hidden" id="chartZoomResetBtn">重設</button>
           </div>
         </div>
 
@@ -452,6 +473,6 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="app.js?v=20261215b"></script>
+  <script src="app.js?v=20261215c"></script>
 </body>
 </html>

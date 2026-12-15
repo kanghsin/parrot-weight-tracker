@@ -45,8 +45,11 @@
   let lastPullMs = 0;
   let syncPillHideTimer = null;
 
-  // Chart width guard to prevent ResizeObserver height loops
+  // Chart width guard & opt-in zoom/pan state
   let lastRenderedChartWidth = 0;
+  let chartZoomEnabled = false;
+  let chartViewDomain = null; // null => 1.0x full range, or { minT, maxT }
+  let chartLastLayout = null; // { baseMinT, baseMaxT, viewMinT, viewMaxT, padLeft, plotW }
 
   // Batch Add & Batch Edit States
   let recordMode = "single"; // "single" | "batch"
@@ -102,6 +105,13 @@
     listSection: document.getElementById("listSection"),
 
     rangeButtons: document.querySelectorAll(".range-btn"),
+    toggleChartZoomBtn: document.getElementById("toggleChartZoomBtn"),
+    toggleChartZoomLabel: document.getElementById("toggleChartZoomLabel"),
+    chartZoomBar: document.getElementById("chartZoomBar"),
+    chartZoomOutBtn: document.getElementById("chartZoomOutBtn"),
+    chartZoomInBtn: document.getElementById("chartZoomInBtn"),
+    chartZoomLevel: document.getElementById("chartZoomLevel"),
+    chartZoomResetBtn: document.getElementById("chartZoomResetBtn"),
     selectAllChartBtn: document.getElementById("selectAllChartBtn"),
     clearAllChartBtn: document.getElementById("clearAllChartBtn"),
     chartParrotCheckboxes: document.getElementById("chartParrotCheckboxes"),
@@ -313,10 +323,13 @@
     return p.hasTime ? `${datePart} ${pad2(p.hh)}:${pad2(p.mm)}` : datePart;
   }
 
-  function formatShortDateAxis(ms, sameDayOnly) {
+  function formatShortDateAxis(ms, sameDayOnly, includeTime = false) {
     const dt = new Date(ms);
     if (sameDayOnly) {
       return `${pad2(dt.getUTCHours())}:${pad2(dt.getUTCMinutes())}`;
+    }
+    if (includeTime) {
+      return `${dt.getUTCMonth() + 1}/${dt.getUTCDate()} ${pad2(dt.getUTCHours())}:${pad2(dt.getUTCMinutes())}`;
     }
     return `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`;
   }
@@ -1380,6 +1393,82 @@
     if (crosshair) crosshair.setAttribute("opacity", "0");
   }
 
+  function resetChartZoom({ rerender = true } = {}) {
+    chartViewDomain = null;
+    updateChartZoomUI();
+    if (rerender) renderLineChart();
+  }
+
+  function updateChartZoomUI() {
+    els.toggleChartZoomBtn.classList.toggle("active", chartZoomEnabled);
+    els.toggleChartZoomBtn.setAttribute("aria-pressed", String(chartZoomEnabled));
+    els.toggleChartZoomLabel.textContent = chartZoomEnabled ? "縮放中" : "啟用縮放";
+    els.chartZoomBar.classList.toggle("hidden", !chartZoomEnabled);
+    els.chartStage.classList.toggle("zoom-enabled", chartZoomEnabled);
+
+    let zoomFactor = 1;
+    if (chartLastLayout && chartViewDomain) {
+      const baseSpan = Math.max(1, chartLastLayout.baseMaxT - chartLastLayout.baseMinT);
+      const viewSpan = Math.max(1, chartViewDomain.maxT - chartViewDomain.minT);
+      zoomFactor = baseSpan / viewSpan;
+    }
+    const isZoomed = zoomFactor > 1.02;
+    els.chartStage.classList.toggle("is-zoomed", chartZoomEnabled && isZoomed);
+    els.chartZoomLevel.textContent = `${zoomFactor.toFixed(1)}x`;
+    els.chartZoomResetBtn.classList.toggle("hidden", !isZoomed);
+    els.chartZoomOutBtn.disabled = !isZoomed;
+    els.chartZoomInBtn.disabled = zoomFactor >= 39.5;
+  }
+
+  function setZoomDomainClamped(nextMinT, nextMaxT) {
+    if (!chartLastLayout) return;
+    const { baseMinT, baseMaxT } = chartLastLayout;
+    const baseSpan = Math.max(1, baseMaxT - baseMinT);
+    const minAllowedSpan = Math.min(baseSpan, Math.max(baseSpan / 40, 15 * 60 * 1000));
+    let span = nextMaxT - nextMinT;
+    if (span >= baseSpan * 0.995) {
+      chartViewDomain = null;
+      renderLineChart();
+      return;
+    }
+    if (span < minAllowedSpan) {
+      const mid = (nextMinT + nextMaxT) / 2;
+      span = minAllowedSpan;
+      nextMinT = mid - span / 2;
+      nextMaxT = mid + span / 2;
+    }
+    if (nextMinT < baseMinT) {
+      nextMinT = baseMinT;
+      nextMaxT = baseMinT + span;
+    }
+    if (nextMaxT > baseMaxT) {
+      nextMaxT = baseMaxT;
+      nextMinT = baseMaxT - span;
+    }
+    chartViewDomain = { minT: nextMinT, maxT: nextMaxT };
+    renderLineChart();
+  }
+
+  function applyChartZoom(scaleFactor, anchorRatio = 0.5) {
+    if (!chartLastLayout) return;
+    const { viewMinT, viewMaxT } = chartLastLayout;
+    const curSpan = Math.max(1, viewMaxT - viewMinT);
+    const clampedRatio = Math.min(1, Math.max(0, anchorRatio));
+    const anchorT = viewMinT + clampedRatio * curSpan;
+    const nextSpan = curSpan * scaleFactor;
+    const nextMinT = anchorT - clampedRatio * nextSpan;
+    const nextMaxT = nextMinT + nextSpan;
+    setZoomDomainClamped(nextMinT, nextMaxT);
+  }
+
+  function panChartByPixels(deltaPx) {
+    if (!chartLastLayout || !chartViewDomain) return;
+    const { plotW } = chartLastLayout;
+    const span = chartViewDomain.maxT - chartViewDomain.minT;
+    const deltaT = -(deltaPx / Math.max(1, plotW)) * span;
+    setZoomDomainClamped(chartViewDomain.minT + deltaT, chartViewDomain.maxT + deltaT);
+  }
+
   function renderLineChart(retryCount = 0) {
     hideChartTooltip();
     const svg = els.weightChartSvg;
@@ -1388,6 +1477,9 @@
     if (state.viewMode === "list") return;
 
     if (state.parrots.length === 0) {
+      chartLastLayout = null;
+      chartViewDomain = null;
+      updateChartZoomUI();
       svg.innerHTML = "";
       els.chartEmptyState.classList.remove("hidden");
       els.chartEmptyMessage.textContent = "請先點擊「新增鸚鵡」並記錄體重，折線圖就會顯示在這裡。";
@@ -1398,6 +1490,9 @@
     const selectedParrots = state.parrots.filter((p) => selectedSet.has(p.id));
 
     if (selectedParrots.length === 0) {
+      chartLastLayout = null;
+      chartViewDomain = null;
+      updateChartZoomUI();
       svg.innerHTML = "";
       els.chartEmptyState.classList.remove("hidden");
       els.chartEmptyMessage.textContent = "請在上方勾選至少一隻鸚鵡，以顯示體重折線圖。";
@@ -1434,6 +1529,9 @@
 
     const allPoints = seriesList.flatMap((s) => s.points);
     if (allPoints.length === 0) {
+      chartLastLayout = null;
+      chartViewDomain = null;
+      updateChartZoomUI();
       svg.innerHTML = "";
       els.chartEmptyState.classList.remove("hidden");
       if (state.chartRange !== "all" && rawSelectedPoints.length > 0) {
@@ -1465,42 +1563,86 @@
     const plotH = Math.max(100, height - pad.top - pad.bottom);
 
     const times = allPoints.map((p) => p.ts);
-    let minT = Math.min(...times);
-    let maxT = Math.max(...times);
-    if (minT === maxT) {
-      minT -= 3600000;
-      maxT += 3600000;
+    let baseMinT = Math.min(...times);
+    let baseMaxT = Math.max(...times);
+    if (baseMinT === baseMaxT) {
+      baseMinT -= 3600000;
+      baseMaxT += 3600000;
     }
-    const tSpan = Math.max(1, maxT - minT);
-    const xOf = (ts) => pad.left + ((ts - minT) / tSpan) * plotW;
 
-    const weights = allPoints.map((p) => p.w);
+    let viewMinT = baseMinT;
+    let viewMaxT = baseMaxT;
+    if (chartZoomEnabled && chartViewDomain) {
+      const clampedMin = Math.max(baseMinT, Math.min(baseMaxT, chartViewDomain.minT));
+      const clampedMax = Math.max(baseMinT, Math.min(baseMaxT, chartViewDomain.maxT));
+      if (clampedMax - clampedMin > 0 && clampedMax - clampedMin < (baseMaxT - baseMinT) * 0.999) {
+        viewMinT = clampedMin;
+        viewMaxT = clampedMax;
+      } else {
+        chartViewDomain = null;
+      }
+    } else if (!chartZoomEnabled && chartViewDomain) {
+      chartViewDomain = null;
+    }
+
+    chartLastLayout = {
+      baseMinT,
+      baseMaxT,
+      viewMinT,
+      viewMaxT,
+      padLeft: pad.left,
+      plotW,
+    };
+    updateChartZoomUI();
+
+    const tSpan = Math.max(1, viewMaxT - viewMinT);
+    const xOf = (ts) => pad.left + ((ts - viewMinT) / tSpan) * plotW;
+
+    // Auto-scale Y axis to visible points when zoomed in (makes small gram changes crystal clear!)
+    const visiblePoints = allPoints.filter((p) => p.ts >= viewMinT && p.ts <= viewMaxT);
+    const ySourcePoints = visiblePoints.length > 0 ? visiblePoints : allPoints;
+    const weights = ySourcePoints.map((p) => p.w);
     const yScale = computeNiceTicks(Math.min(...weights), Math.max(...weights), 5);
     const ySpan = Math.max(0.1, yScale.max - yScale.min);
     const yOf = (w) => pad.top + plotH - ((w - yScale.min) / ySpan) * plotH;
 
-    // Determine whether all plotted points are on the exact same calendar day
-    const dayKeys = new Set(allPoints.map((p) => {
-      const dt = new Date(p.ts);
-      return `${dt.getUTCFullYear()}-${dt.getUTCMonth()}-${dt.getUTCDate()}`;
-    }));
-    const sameDayOnly = dayKeys.size === 1;
+    // Determine X-axis formatting based on visible time span
+    const startDt = new Date(viewMinT);
+    const endDt = new Date(viewMaxT);
+    const sameDayOnly =
+      startDt.getUTCFullYear() === endDt.getUTCFullYear() &&
+      startDt.getUTCMonth() === endDt.getUTCMonth() &&
+      startDt.getUTCDate() === endDt.getUTCDate();
+    const includeTimeInAxis = !sameDayOnly && tSpan <= 48 * 3600000;
 
-    // Smart X-axis tick timestamps (evenly spaced without overlap)
-    const uniqueTimestamps = Array.from(new Set(times)).sort((a, b) => a - b);
-    const maxXTicks = Math.max(2, Math.min(7, Math.floor(plotW / 85)));
+    // Smart X-axis tick timestamps
+    const maxXTicks = Math.max(2, Math.min(includeTimeInAxis ? 5 : 7, Math.floor(plotW / (includeTimeInAxis ? 105 : 85))));
     let xTickTimestamps = [];
-    if (uniqueTimestamps.length <= maxXTicks) {
-      xTickTimestamps = uniqueTimestamps;
-    } else {
+    if (chartViewDomain) {
       for (let i = 0; i < maxXTicks; i++) {
-        const idx = Math.round((i * (uniqueTimestamps.length - 1)) / (maxXTicks - 1));
-        xTickTimestamps.push(uniqueTimestamps[idx]);
+        xTickTimestamps.push(Math.round(viewMinT + (i * tSpan) / Math.max(1, maxXTicks - 1)));
       }
-      xTickTimestamps = Array.from(new Set(xTickTimestamps));
+    } else {
+      const uniqueTimestamps = Array.from(new Set(times)).sort((a, b) => a - b);
+      if (uniqueTimestamps.length <= maxXTicks) {
+        xTickTimestamps = uniqueTimestamps;
+      } else {
+        for (let i = 0; i < maxXTicks; i++) {
+          const idx = Math.round((i * (uniqueTimestamps.length - 1)) / (maxXTicks - 1));
+          xTickTimestamps.push(uniqueTimestamps[idx]);
+        }
+        xTickTimestamps = Array.from(new Set(xTickTimestamps));
+      }
     }
 
     const parts = [];
+    parts.push(`
+      <defs>
+        <clipPath id="chartPlotClip">
+          <rect x="${pad.left - 8}" y="${pad.top - 10}" width="${plotW + 16}" height="${plotH + 20}" />
+        </clipPath>
+      </defs>
+    `);
 
     for (const tick of yScale.ticks) {
       const y = yOf(tick);
@@ -1514,12 +1656,13 @@
     for (const ts of xTickTimestamps) {
       const x = xOf(ts);
       parts.push(`<line class="chart-axis-line" x1="${x.toFixed(1)}" y1="${axisY}" x2="${x.toFixed(1)}" y2="${axisY + 5}" />`);
-      parts.push(`<text class="chart-axis-label" x="${x.toFixed(1)}" y="${axisY + 22}" text-anchor="middle">${escapeHtml(formatShortDateAxis(ts, sameDayOnly))}</text>`);
+      parts.push(`<text class="chart-axis-label" x="${x.toFixed(1)}" y="${axisY + 22}" text-anchor="middle">${escapeHtml(formatShortDateAxis(ts, sameDayOnly, includeTimeInAxis))}</text>`);
     }
 
     parts.push(`<line id="chartCrosshair" class="chart-crosshair" x1="0" y1="${pad.top}" x2="0" y2="${axisY}" opacity="0" />`);
 
     const pointMetaMap = new Map();
+    const seriesParts = [];
 
     for (const { parrot, points } of seriesList) {
       const coords = points.map((pt) => ({
@@ -1532,14 +1675,15 @@
         const dPath = coords
           .map((c, idx) => `${idx === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
           .join(" ");
-        parts.push(`<path class="chart-series-line" d="${dPath}" stroke="${escapeHtml(parrot.color || PALETTE[0])}" />`);
+        seriesParts.push(`<path class="chart-series-line" d="${dPath}" stroke="${escapeHtml(parrot.color || PALETTE[0])}" />`);
       }
 
       for (const c of coords) {
+        if (c.x < pad.left - 12 || c.x > width - pad.right + 12) continue;
         const key = c.pt.id;
         pointMetaMap.set(key, { x: c.x, y: c.y, parrot, record: c.pt });
         const displayTime = formatDateTimeDisplayText(c.pt.date);
-        parts.push(`
+        seriesParts.push(`
           <g class="chart-point-group" data-point-id="${escapeHtml(key)}">
             <circle class="chart-point" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="5" fill="#fffef9" stroke="${escapeHtml(parrot.color || PALETTE[0])}" stroke-width="2.8" />
             <circle class="chart-point-hit" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="15" tabindex="0" role="button" aria-label="${escapeHtml(parrot.name)} ${escapeHtml(displayTime)} ${formatWeight(c.pt.w)} 克" />
@@ -1548,6 +1692,7 @@
       }
     }
 
+    parts.push(`<g clip-path="url(#chartPlotClip)">${seriesParts.join("")}</g>`);
     svg.innerHTML = parts.join("");
 
     const showPointTooltip = (pointId) => {
@@ -2330,10 +2475,167 @@
     els.rangeButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
         state.chartRange = btn.dataset.range;
+        chartViewDomain = null;
         saveState({ pushCloud: false });
         renderRangeButtons();
         renderLineChart();
       });
+    });
+
+    // Opt-in Chart Zoom toggle, buttons, desktop wheel/drag, and mobile two-finger pinch/pan
+    els.toggleChartZoomBtn.addEventListener("click", () => {
+      chartZoomEnabled = !chartZoomEnabled;
+      if (!chartZoomEnabled) {
+        chartViewDomain = null;
+      }
+      updateChartZoomUI();
+      renderLineChart();
+    });
+
+    els.chartZoomInBtn.addEventListener("click", () => {
+      if (!chartZoomEnabled) return;
+      applyChartZoom(0.72, 0.5);
+    });
+
+    els.chartZoomOutBtn.addEventListener("click", () => {
+      if (!chartZoomEnabled) return;
+      applyChartZoom(1 / 0.72, 0.5);
+    });
+
+    els.chartZoomResetBtn.addEventListener("click", () => {
+      resetChartZoom({ rerender: true });
+    });
+
+    els.chartStage.addEventListener("dblclick", () => {
+      if (chartZoomEnabled && chartViewDomain) {
+        resetChartZoom({ rerender: true });
+      }
+    });
+
+    // Desktop mouse wheel zoom (only when zoom mode is ON)
+    els.chartStage.addEventListener(
+      "wheel",
+      (e) => {
+        if (!chartZoomEnabled || !chartLastLayout) return;
+        e.preventDefault();
+        const stageRect = els.chartStage.getBoundingClientRect();
+        const relX = e.clientX - stageRect.left - chartLastLayout.padLeft;
+        const anchorRatio = relX / Math.max(1, chartLastLayout.plotW);
+        const factor = e.deltaY < 0 ? 0.84 : 1 / 0.84;
+        applyChartZoom(factor, anchorRatio);
+      },
+      { passive: false }
+    );
+
+    // Desktop mouse drag to pan when zoomed in
+    let mousePanActive = false;
+    let mousePanLastX = 0;
+
+    els.chartStage.addEventListener("mousedown", (e) => {
+      if (!chartZoomEnabled || !chartViewDomain || e.button !== 0) return;
+      mousePanActive = true;
+      mousePanLastX = e.clientX;
+      els.chartStage.classList.add("is-panning");
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!mousePanActive) return;
+      const dx = e.clientX - mousePanLastX;
+      if (Math.abs(dx) >= 2) {
+        mousePanLastX = e.clientX;
+        panChartByPixels(dx);
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (!mousePanActive) return;
+      mousePanActive = false;
+      els.chartStage.classList.remove("is-panning");
+    });
+
+    // Mobile two-finger pinch-to-zoom & single-finger pan (only when zoom mode is ON)
+    let pinchStartDist = 0;
+    let pinchStartMidX = 0;
+    let pinchStartAnchorRatio = 0.5;
+    let pinchStartDomain = null;
+    let touchPanLastX = null;
+
+    function getTouchDistance(t1, t2) {
+      const dx = t2.clientX - t1.clientX;
+      const dy = t2.clientY - t1.clientY;
+      return Math.hypot(dx, dy);
+    }
+
+    els.chartStage.addEventListener(
+      "touchstart",
+      (e) => {
+        if (!chartZoomEnabled || !chartLastLayout) return;
+        if (e.touches.length === 2) {
+          e.preventDefault();
+          touchPanLastX = null;
+          const [t1, t2] = e.touches;
+          pinchStartDist = Math.max(10, getTouchDistance(t1, t2));
+          pinchStartMidX = (t1.clientX + t2.clientX) / 2;
+          const stageRect = els.chartStage.getBoundingClientRect();
+          const relMid = pinchStartMidX - stageRect.left - chartLastLayout.padLeft;
+          pinchStartAnchorRatio = Math.min(1, Math.max(0, relMid / Math.max(1, chartLastLayout.plotW)));
+          pinchStartDomain = {
+            minT: chartLastLayout.viewMinT,
+            maxT: chartLastLayout.viewMaxT,
+          };
+        } else if (e.touches.length === 1 && chartViewDomain) {
+          pinchStartDomain = null;
+          touchPanLastX = e.touches[0].clientX;
+        }
+      },
+      { passive: false }
+    );
+
+    els.chartStage.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!chartZoomEnabled || !chartLastLayout) return;
+        if (e.touches.length === 2 && pinchStartDomain) {
+          e.preventDefault();
+          const [t1, t2] = e.touches;
+          const curDist = Math.max(10, getTouchDistance(t1, t2));
+          const curMidX = (t1.clientX + t2.clientX) / 2;
+          const scale = pinchStartDist / curDist;
+          const startSpan = Math.max(1, pinchStartDomain.maxT - pinchStartDomain.minT);
+          const nextSpan = startSpan * scale;
+          const anchorT = pinchStartDomain.minT + pinchStartAnchorRatio * startSpan;
+          const panDeltaPx = curMidX - pinchStartMidX;
+          const panDeltaT = -(panDeltaPx / Math.max(1, chartLastLayout.plotW)) * nextSpan;
+          const nextMinT = anchorT - pinchStartAnchorRatio * nextSpan + panDeltaT;
+          const nextMaxT = nextMinT + nextSpan;
+          setZoomDomainClamped(nextMinT, nextMaxT);
+        } else if (e.touches.length === 1 && touchPanLastX !== null && chartViewDomain) {
+          e.preventDefault();
+          const curX = e.touches[0].clientX;
+          const dx = curX - touchPanLastX;
+          if (Math.abs(dx) >= 2) {
+            touchPanLastX = curX;
+            panChartByPixels(dx);
+          }
+        }
+      },
+      { passive: false }
+    );
+
+    els.chartStage.addEventListener("touchend", (e) => {
+      if (e.touches.length < 2) {
+        pinchStartDomain = null;
+      }
+      if (e.touches.length === 1 && chartZoomEnabled && chartViewDomain) {
+        touchPanLastX = e.touches[0].clientX;
+      } else if (e.touches.length === 0) {
+        touchPanLastX = null;
+      }
+    });
+
+    els.chartStage.addEventListener("touchcancel", () => {
+      pinchStartDomain = null;
+      touchPanLastX = null;
     });
 
     // Chart parrot checkboxes
