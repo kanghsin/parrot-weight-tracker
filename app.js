@@ -48,6 +48,13 @@
   // Chart width guard to prevent ResizeObserver height loops
   let lastRenderedChartWidth = 0;
 
+  // Batch Add & Batch Edit States
+  let recordMode = "single"; // "single" | "batch"
+  const batchAddDrafts = new Map(); // parrotId -> { weightStr, note }
+  let isBatchEditMode = false;
+  const batchEditDrafts = new Map(); // recordId -> { date, parrotId, weightStr, note }
+  const batchDeleteSelectedIds = new Set();
+
   let modalDraftAvatar = null;
   let modalSelectedColor = PALETTE[0];
   let quickAvatarTargetParrotId = null;
@@ -68,6 +75,7 @@
     parrotCountPill: document.getElementById("parrotCountPill"),
     parrotGrid: document.getElementById("parrotGrid"),
 
+    recordModeButtons: document.querySelectorAll("[data-record-mode]"),
     weightForm: document.getElementById("weightForm"),
     editingRecordId: document.getElementById("editingRecordId"),
     recordFormHint: document.getElementById("recordFormHint"),
@@ -79,6 +87,15 @@
     recordNoteInput: document.getElementById("recordNoteInput"),
     saveRecordBtn: document.getElementById("saveRecordBtn"),
     cancelEditRecordBtn: document.getElementById("cancelEditRecordBtn"),
+
+    batchWeightForm: document.getElementById("batchWeightForm"),
+    batchDateInput: document.getElementById("batchDateInput"),
+    setBatchNowTaiwanBtn: document.getElementById("setBatchNowTaiwanBtn"),
+    batchSharedNoteInput: document.getElementById("batchSharedNoteInput"),
+    batchParrotRows: document.getElementById("batchParrotRows"),
+    batchFilledSummary: document.getElementById("batchFilledSummary"),
+    clearBatchInputsBtn: document.getElementById("clearBatchInputsBtn"),
+    saveBatchRecordsBtn: document.getElementById("saveBatchRecordsBtn"),
 
     segButtons: document.querySelectorAll(".seg-btn"),
     chartSection: document.getElementById("chartSection"),
@@ -98,7 +115,14 @@
     listSummaryText: document.getElementById("listSummaryText"),
     listParrotFilter: document.getElementById("listParrotFilter"),
     listSortSelect: document.getElementById("listSortSelect"),
+    toggleBatchEditBtn: document.getElementById("toggleBatchEditBtn"),
+    batchEditBar: document.getElementById("batchEditBar"),
+    batchEditStatusText: document.getElementById("batchEditStatusText"),
+    batchDeleteSelectedBtn: document.getElementById("batchDeleteSelectedBtn"),
+    cancelBatchEditBtn: document.getElementById("cancelBatchEditBtn"),
+    saveBatchEditBtn: document.getElementById("saveBatchEditBtn"),
     listTableWrap: document.getElementById("listTableWrap"),
+    weightTableHead: document.getElementById("weightTableHead"),
     weightListBody: document.getElementById("weightListBody"),
     listEmptyState: document.getElementById("listEmptyState"),
     listEmptyMessage: document.getElementById("listEmptyMessage"),
@@ -119,6 +143,7 @@
     parrotSpeciesInput: document.getElementById("parrotSpeciesInput"),
     colorSwatches: document.getElementById("colorSwatches"),
     deleteParrotInModalBtn: document.getElementById("deleteParrotInModalBtn"),
+    saveAndAddAnotherParrotBtn: document.getElementById("saveAndAddAnotherParrotBtn"),
 
     syncModal: document.getElementById("syncModal"),
     closeSyncModalBtn: document.getElementById("closeSyncModalBtn"),
@@ -958,6 +983,81 @@
     updateRecordParrotPreview();
   }
 
+  function renderRecordMode() {
+    els.recordModeButtons.forEach((btn) => {
+      const active = btn.dataset.recordMode === recordMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    els.weightForm.classList.toggle("hidden", recordMode !== "single");
+    els.batchWeightForm.classList.toggle("hidden", recordMode !== "batch");
+
+    if (recordMode === "batch") {
+      els.recordFormHint.textContent = "一次填寫多隻鳥的體重，留空的鳥不會新增";
+      if (!els.batchDateInput.value) {
+        els.batchDateInput.value = getNowTaiwanDateTimeLocal();
+      }
+      renderBatchParrotRows();
+    } else if (!els.editingRecordId.value) {
+      els.recordFormHint.textContent = "選擇鸚鵡並輸入今日克數";
+    }
+  }
+
+  function updateBatchAddSummary() {
+    let filledCount = 0;
+    for (const parrot of state.parrots) {
+      const draft = batchAddDrafts.get(parrot.id);
+      if (draft && String(draft.weightStr || "").trim() !== "") {
+        filledCount += 1;
+      }
+    }
+    els.batchFilledSummary.textContent = `已填寫 ${filledCount} 隻鸚鵡（留空的鳥不會新增紀錄）`;
+    els.saveBatchRecordsBtn.disabled = filledCount === 0 || state.parrots.length === 0;
+    els.saveBatchRecordsBtn.textContent = filledCount > 0 ? `批次新增 ${filledCount} 筆紀錄` : "批次新增紀錄";
+  }
+
+  function renderBatchParrotRows() {
+    if (state.parrots.length === 0) {
+      els.batchParrotRows.innerHTML = `<div class="muted-text" style="padding: 12px 4px;">請先新增至少一隻鸚鵡，即可使用批次新增體重。</div>`;
+      updateBatchAddSummary();
+      return;
+    }
+
+    els.batchParrotRows.innerHTML = state.parrots
+      .map((parrot) => {
+        const records = getChronologicalRecordsForParrot(parrot.id);
+        const latest = records.length > 0 ? records[records.length - 1] : null;
+        const avatarSrc = getParrotAvatarSrc(parrot);
+        const draft = batchAddDrafts.get(parrot.id) || { weightStr: "", note: "" };
+        const isFilled = String(draft.weightStr || "").trim() !== "";
+        const lastLabel = latest
+          ? `上次 ${formatWeight(latest.weight)} g`
+          : parrot.species
+          ? parrot.species
+          : "尚無體重紀錄";
+
+        return `
+          <div class="batch-parrot-row ${isFilled ? "filled" : ""}" data-batch-parrot-id="${escapeHtml(parrot.id)}" style="--parrot-color: ${escapeHtml(parrot.color)};">
+            <div class="batch-parrot-identity">
+              <img src="${avatarSrc}" alt="${escapeHtml(parrot.name)}" />
+              <div class="batch-parrot-meta">
+                <span class="batch-parrot-name">${escapeHtml(parrot.name)}</span>
+                <span class="batch-parrot-last">${escapeHtml(lastLabel)}</span>
+              </div>
+            </div>
+            <div class="input-with-unit">
+              <input type="number" step="0.1" min="1" max="5000" data-batch-field="weight" data-parrot-id="${escapeHtml(parrot.id)}" value="${escapeHtml(draft.weightStr)}" placeholder="${latest ? `例如 ${formatWeight(latest.weight)}` : "輸入體重"}" aria-label="${escapeHtml(parrot.name)} 體重 (g)" />
+              <span class="unit-label">g</span>
+            </div>
+            <input type="text" maxlength="60" data-batch-field="note" data-parrot-id="${escapeHtml(parrot.id)}" value="${escapeHtml(draft.note)}" placeholder="個別備註（選填）" aria-label="${escapeHtml(parrot.name)} 備註" />
+          </div>
+        `;
+      })
+      .join("");
+
+    updateBatchAddSummary();
+  }
+
   function updateRecordParrotPreview() {
     const parrot = getParrotById(els.recordParrotSelect.value);
     if (parrot) {
@@ -1025,6 +1125,73 @@
     els.listSortSelect.value = state.listSort;
   }
 
+  function isBatchDraftDirty(rec, draft) {
+    if (!rec || !draft) return false;
+    const origDate = toDateTimeLocalInputValue(rec.date);
+    const origWeight = String(rec.weight);
+    const origNote = rec.note || "";
+    const curWeightNum = parseFloat(draft.weightStr);
+    const weightChanged = Number.isFinite(curWeightNum)
+      ? Math.round(curWeightNum * 10) / 10 !== Math.round(Number(rec.weight) * 10) / 10
+      : String(draft.weightStr || "").trim() !== origWeight;
+    return (
+      draft.date !== origDate ||
+      draft.parrotId !== rec.parrotId ||
+      weightChanged ||
+      String(draft.note || "").trim() !== origNote
+    );
+  }
+
+  function countDirtyBatchEdits() {
+    let dirty = 0;
+    for (const [recId, draft] of batchEditDrafts.entries()) {
+      const rec = state.records.find((r) => r.id === recId);
+      if (rec && isBatchDraftDirty(rec, draft)) dirty += 1;
+    }
+    return dirty;
+  }
+
+  function updateBatchEditBarStatus() {
+    const dirtyCount = countDirtyBatchEdits();
+    const selectedCount = batchDeleteSelectedIds.size;
+
+    els.saveBatchEditBtn.textContent = dirtyCount > 0 ? `💾 儲存修改 (${dirtyCount} 筆)` : "💾 儲存全部修改";
+    els.batchEditStatusText.textContent =
+      dirtyCount > 0
+        ? `已修改 ${dirtyCount} 筆紀錄，按右側「儲存修改」會一次寫入並同步至雲端。`
+        : "可直接修改下方多筆日期時間、鸚鵡、體重與備註，改完按右側「儲存全部修改」。";
+
+    els.batchDeleteSelectedBtn.classList.toggle("hidden", selectedCount === 0);
+    els.batchDeleteSelectedBtn.textContent = `🗑️ 刪除已勾選 (${selectedCount})`;
+  }
+
+  function enterBatchEditMode() {
+    if (state.records.length === 0) {
+      showToast("目前沒有可編輯的體重紀錄", true);
+      return;
+    }
+    if (els.editingRecordId.value) resetWeightForm();
+    isBatchEditMode = true;
+    batchEditDrafts.clear();
+    batchDeleteSelectedIds.clear();
+    for (const rec of state.records) {
+      batchEditDrafts.set(rec.id, {
+        date: toDateTimeLocalInputValue(rec.date),
+        parrotId: rec.parrotId,
+        weightStr: String(rec.weight),
+        note: rec.note || "",
+      });
+    }
+    renderWeightList();
+  }
+
+  function exitBatchEditMode() {
+    isBatchEditMode = false;
+    batchEditDrafts.clear();
+    batchDeleteSelectedIds.clear();
+    renderWeightList();
+  }
+
   function renderWeightList() {
     const deltaMap = computeRecordDeltas();
     let rows = state.records.filter((r) => {
@@ -1049,8 +1216,15 @@
     });
 
     els.listSummaryText.textContent = `共 ${rows.length} 筆紀錄`;
+    els.toggleBatchEditBtn.classList.toggle("hidden", rows.length === 0 && !isBatchEditMode);
+    els.toggleBatchEditBtn.textContent = isBatchEditMode ? "退出批次編輯" : "✏️ 批次編輯";
+    els.batchEditBar.classList.toggle("hidden", !isBatchEditMode);
 
     if (rows.length === 0) {
+      if (isBatchEditMode) {
+        isBatchEditMode = false;
+        els.batchEditBar.classList.add("hidden");
+      }
       els.listTableWrap.classList.add("hidden");
       els.listEmptyState.classList.remove("hidden");
       els.listEmptyMessage.textContent =
@@ -1062,6 +1236,75 @@
 
     els.listTableWrap.classList.remove("hidden");
     els.listEmptyState.classList.add("hidden");
+
+    if (isBatchEditMode) {
+      const allVisibleSelected = rows.length > 0 && rows.every((r) => batchDeleteSelectedIds.has(r.id));
+      els.weightTableHead.innerHTML = `
+        <tr>
+          <th class="batch-check-col"><input type="checkbox" id="batchSelectAllRows" ${allVisibleSelected ? "checked" : ""} aria-label="全選目前清單紀錄" /></th>
+          <th>日期時間</th>
+          <th>鸚鵡</th>
+          <th class="num-col">體重 (g)</th>
+          <th>備註</th>
+        </tr>
+      `;
+
+      els.weightListBody.innerHTML = rows
+        .map((rec) => {
+          if (!batchEditDrafts.has(rec.id)) {
+            batchEditDrafts.set(rec.id, {
+              date: toDateTimeLocalInputValue(rec.date),
+              parrotId: rec.parrotId,
+              weightStr: String(rec.weight),
+              note: rec.note || "",
+            });
+          }
+          const draft = batchEditDrafts.get(rec.id);
+          const dirty = isBatchDraftDirty(rec, draft);
+          const checked = batchDeleteSelectedIds.has(rec.id);
+          const parrotOptions = state.parrots
+            .map(
+              (p) =>
+                `<option value="${escapeHtml(p.id)}" ${p.id === draft.parrotId ? "selected" : ""}>${escapeHtml(p.name)}</option>`
+            )
+            .join("");
+
+          return `
+            <tr class="${dirty ? "row-dirty" : ""}" data-edit-row-id="${escapeHtml(rec.id)}">
+              <td class="batch-check-col">
+                <input type="checkbox" data-batch-select-id="${escapeHtml(rec.id)}" ${checked ? "checked" : ""} aria-label="選取此筆紀錄" />
+              </td>
+              <td>
+                <input type="datetime-local" class="inline-edit-input inline-edit-date" data-edit-field="date" data-record-id="${escapeHtml(rec.id)}" value="${escapeHtml(draft.date)}" required />
+              </td>
+              <td>
+                <select class="inline-edit-select inline-edit-parrot" data-edit-field="parrotId" data-record-id="${escapeHtml(rec.id)}">${parrotOptions}</select>
+              </td>
+              <td class="num-col">
+                <input type="number" step="0.1" min="1" max="5000" class="inline-edit-input inline-edit-weight" data-edit-field="weightStr" data-record-id="${escapeHtml(rec.id)}" value="${escapeHtml(draft.weightStr)}" required />
+              </td>
+              <td>
+                <input type="text" maxlength="60" class="inline-edit-input inline-edit-note" data-edit-field="note" data-record-id="${escapeHtml(rec.id)}" value="${escapeHtml(draft.note)}" placeholder="備註（選填）" />
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      updateBatchEditBarStatus();
+      return;
+    }
+
+    els.weightTableHead.innerHTML = `
+      <tr>
+        <th>日期時間</th>
+        <th>鸚鵡</th>
+        <th class="num-col">體重</th>
+        <th class="num-col">與前次變化</th>
+        <th>備註</th>
+        <th class="action-col">操作</th>
+      </tr>
+    `;
 
     els.weightListBody.innerHTML = rows
       .map((rec) => {
@@ -1360,6 +1603,7 @@
     renderSyncStatusUI();
     renderParrotCards();
     renderRecordFormParrotOptions();
+    renderRecordMode();
     renderRangeButtons();
     renderChartCheckboxes();
     renderListFilterOptions();
@@ -1394,6 +1638,7 @@
       modalSelectedColor = parrot.color || PALETTE[0];
       modalDraftAvatar = parrot.avatar || null;
       els.deleteParrotInModalBtn.classList.remove("hidden");
+      els.saveAndAddAnotherParrotBtn.classList.add("hidden");
     } else {
       els.parrotModalTitle.textContent = "新增鸚鵡";
       els.editingParrotId.value = "";
@@ -1403,6 +1648,7 @@
       modalSelectedColor = PALETTE.find((c) => !used.has(c)) || PALETTE[state.parrots.length % PALETTE.length];
       modalDraftAvatar = null;
       els.deleteParrotInModalBtn.classList.add("hidden");
+      els.saveAndAddAnotherParrotBtn.classList.remove("hidden");
     }
 
     els.parrotAvatarInput.value = "";
@@ -1525,6 +1771,10 @@
   function startEditRecord(recordId) {
     const rec = state.records.find((r) => r.id === recordId);
     if (!rec) return;
+    if (recordMode !== "single") {
+      recordMode = "single";
+      renderRecordMode();
+    }
     els.editingRecordId.value = rec.id;
     els.recordParrotSelect.value = rec.parrotId;
     updateRecordParrotPreview();
@@ -1554,11 +1804,109 @@
       if (e.target === els.syncModal) closeSyncModal();
     });
 
-    // Taiwan Now button
+    // Single vs Batch weight entry toggle
+    els.recordModeButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMode = btn.dataset.recordMode;
+        if (nextMode === recordMode) return;
+        if (nextMode === "batch" && els.editingRecordId.value) {
+          resetWeightForm();
+        }
+        recordMode = nextMode;
+        renderRecordMode();
+      });
+    });
+
+    // Taiwan Now button (single & batch)
     els.setNowTaiwanBtn.addEventListener("click", () => {
       const nowTw = getNowTaiwanDateTimeLocal();
       els.recordDateInput.value = nowTw;
       showToast(`已填入現在台灣時間：${formatDateTimeDisplayText(nowTw)}`);
+    });
+
+    els.setBatchNowTaiwanBtn.addEventListener("click", () => {
+      const nowTw = getNowTaiwanDateTimeLocal();
+      els.batchDateInput.value = nowTw;
+      showToast(`已填入現在台灣時間：${formatDateTimeDisplayText(nowTw)}`);
+    });
+
+    // Batch Add input tracking
+    els.batchParrotRows.addEventListener("input", (e) => {
+      const target = e.target;
+      const field = target.dataset.batchField;
+      const parrotId = target.dataset.parrotId;
+      if (!field || !parrotId) return;
+
+      const cur = batchAddDrafts.get(parrotId) || { weightStr: "", note: "" };
+      if (field === "weight") {
+        cur.weightStr = target.value;
+        const row = target.closest(".batch-parrot-row");
+        if (row) row.classList.toggle("filled", target.value.trim() !== "");
+      } else if (field === "note") {
+        cur.note = target.value;
+      }
+      batchAddDrafts.set(parrotId, cur);
+      updateBatchAddSummary();
+    });
+
+    els.clearBatchInputsBtn.addEventListener("click", () => {
+      batchAddDrafts.clear();
+      els.batchSharedNoteInput.value = "";
+      renderBatchParrotRows();
+    });
+
+    els.batchWeightForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const rawDate = els.batchDateInput.value;
+      if (!rawDate || !Number.isFinite(parseDateTimeMs(rawDate))) {
+        showToast("請選擇有效的共用量測日期與時間", true);
+        els.batchDateInput.focus();
+        return;
+      }
+
+      const normalizedDate = normalizeStoredDate(rawDate);
+      const sharedNote = els.batchSharedNoteInput.value.trim();
+      const toAdd = [];
+
+      for (const parrot of state.parrots) {
+        const draft = batchAddDrafts.get(parrot.id);
+        const wStr = draft ? String(draft.weightStr || "").trim() : "";
+        if (!wStr) continue;
+        const w = parseFloat(wStr);
+        if (isNaN(w) || w <= 0 || w > 5000) {
+          showToast(`「${parrot.name}」的體重無效，請輸入 1 ~ 5000 g`, true);
+          return;
+        }
+        const individualNote = draft ? String(draft.note || "").trim() : "";
+        toAdd.push({
+          id: generateId("rec"),
+          parrotId: parrot.id,
+          date: normalizedDate,
+          weight: Math.round(w * 10) / 10,
+          note: individualNote || sharedNote,
+          createdAt: Date.now() + toAdd.length,
+        });
+      }
+
+      if (toAdd.length === 0) {
+        showToast("請至少輸入一隻鸚鵡的體重", true);
+        return;
+      }
+
+      for (const rec of toAdd) {
+        state.records.push(rec);
+        if (!state.selectedChartParrotIds.includes(rec.parrotId)) {
+          state.selectedChartParrotIds.push(rec.parrotId);
+        }
+      }
+      state.isSampleData = false;
+      batchAddDrafts.clear();
+      els.batchSharedNoteInput.value = "";
+      els.batchDateInput.value = getNowTaiwanDateTimeLocal();
+
+      saveState({ pushCloud: true, syncLabel: `批次新增 ${toAdd.length} 筆體重` });
+      renderAll();
+      showToast(`已一次新增 ${toAdd.length} 筆體重紀錄！`);
     });
 
     // Chart empty state "show all" shortcut button
@@ -1821,8 +2169,7 @@
       updateModalAvatarPreview();
     });
 
-    els.parrotForm.addEventListener("submit", (e) => {
-      e.preventDefault();
+    function submitParrotModal({ keepOpenForNext = false } = {}) {
       const name = els.parrotNameInput.value.trim();
       const species = els.parrotSpeciesInput.value.trim();
       if (!name) {
@@ -1861,8 +2208,22 @@
       }
 
       saveState({ pushCloud: true, syncLabel });
-      closeParrotModal();
       renderAll();
+
+      if (keepOpenForNext && !editId) {
+        openParrotModal(null);
+      } else {
+        closeParrotModal();
+      }
+    }
+
+    els.parrotForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitParrotModal({ keepOpenForNext: false });
+    });
+
+    els.saveAndAddAnotherParrotBtn.addEventListener("click", () => {
+      submitParrotModal({ keepOpenForNext: true });
     });
 
     els.deleteParrotInModalBtn.addEventListener("click", () => {
@@ -2004,7 +2365,7 @@
       renderLineChart();
     });
 
-    // List filter & sort
+    // List filter, sort & batch edit controls
     els.listParrotFilter.addEventListener("change", (e) => {
       state.listFilterParrotId = e.target.value;
       saveState({ pushCloud: false });
@@ -2015,6 +2376,157 @@
       state.listSort = e.target.value;
       saveState({ pushCloud: false });
       renderWeightList();
+    });
+
+    els.toggleBatchEditBtn.addEventListener("click", () => {
+      if (isBatchEditMode) {
+        if (countDirtyBatchEdits() > 0 && !confirm("您有尚未儲存的批次修改，確定要放棄並退出嗎？")) {
+          return;
+        }
+        exitBatchEditMode();
+      } else {
+        enterBatchEditMode();
+      }
+    });
+
+    els.cancelBatchEditBtn.addEventListener("click", () => {
+      if (countDirtyBatchEdits() > 0 && !confirm("確定要放棄目前所有未儲存的批次修改嗎？")) {
+        return;
+      }
+      exitBatchEditMode();
+    });
+
+    els.weightTableHead.addEventListener("change", (e) => {
+      if (e.target && e.target.id === "batchSelectAllRows") {
+        const checked = e.target.checked;
+        const visibleBoxes = els.weightListBody.querySelectorAll("[data-batch-select-id]");
+        visibleBoxes.forEach((box) => {
+          box.checked = checked;
+          const rid = box.dataset.batchSelectId;
+          if (checked) batchDeleteSelectedIds.add(rid);
+          else batchDeleteSelectedIds.delete(rid);
+        });
+        updateBatchEditBarStatus();
+      }
+    });
+
+    els.weightListBody.addEventListener("input", (e) => {
+      if (!isBatchEditMode) return;
+      const target = e.target;
+      const field = target.dataset.editField;
+      const recId = target.dataset.recordId;
+      if (!field || !recId) return;
+
+      const draft = batchEditDrafts.get(recId);
+      if (!draft) return;
+      draft[field] = target.value;
+
+      const rec = state.records.find((r) => r.id === recId);
+      const tr = target.closest("tr");
+      if (tr && rec) {
+        tr.classList.toggle("row-dirty", isBatchDraftDirty(rec, draft));
+      }
+      updateBatchEditBarStatus();
+    });
+
+    els.weightListBody.addEventListener("change", (e) => {
+      if (!isBatchEditMode) return;
+      const target = e.target;
+      if (target.dataset.batchSelectId) {
+        const rid = target.dataset.batchSelectId;
+        if (target.checked) batchDeleteSelectedIds.add(rid);
+        else batchDeleteSelectedIds.delete(rid);
+        const selectAll = document.getElementById("batchSelectAllRows");
+        if (selectAll) {
+          const allBoxes = Array.from(els.weightListBody.querySelectorAll("[data-batch-select-id]"));
+          selectAll.checked = allBoxes.length > 0 && allBoxes.every((b) => b.checked);
+        }
+        updateBatchEditBarStatus();
+        return;
+      }
+
+      const field = target.dataset.editField;
+      const recId = target.dataset.recordId;
+      if (!field || !recId) return;
+      const draft = batchEditDrafts.get(recId);
+      if (!draft) return;
+      draft[field] = target.value;
+      const rec = state.records.find((r) => r.id === recId);
+      const tr = target.closest("tr");
+      if (tr && rec) {
+        tr.classList.toggle("row-dirty", isBatchDraftDirty(rec, draft));
+      }
+      updateBatchEditBarStatus();
+    });
+
+    els.saveBatchEditBtn.addEventListener("click", () => {
+      const dirtyEntries = [];
+      for (const [recId, draft] of batchEditDrafts.entries()) {
+        const rec = state.records.find((r) => r.id === recId);
+        if (!rec || !isBatchDraftDirty(rec, draft)) continue;
+
+        if (!draft.date || !Number.isFinite(parseDateTimeMs(draft.date))) {
+          showToast("有紀錄的日期時間格式不正確，請修正後再儲存", true);
+          return;
+        }
+        if (!getParrotById(draft.parrotId)) {
+          showToast("有紀錄選擇的鸚鵡不存在，請修正後再儲存", true);
+          return;
+        }
+        const w = parseFloat(draft.weightStr);
+        if (isNaN(w) || w <= 0 || w > 5000) {
+          showToast("有紀錄的體重數值無效（須介於 1 ~ 5000 g）", true);
+          return;
+        }
+        dirtyEntries.push({
+          rec,
+          date: normalizeStoredDate(draft.date),
+          parrotId: draft.parrotId,
+          weight: Math.round(w * 10) / 10,
+          note: String(draft.note || "").trim(),
+        });
+      }
+
+      if (dirtyEntries.length === 0) {
+        exitBatchEditMode();
+        showToast("沒有需要儲存的變更");
+        return;
+      }
+
+      for (const item of dirtyEntries) {
+        item.rec.date = item.date;
+        item.rec.parrotId = item.parrotId;
+        item.rec.weight = item.weight;
+        item.rec.note = item.note;
+      }
+
+      isBatchEditMode = false;
+      batchEditDrafts.clear();
+      batchDeleteSelectedIds.clear();
+
+      saveState({ pushCloud: true, syncLabel: `批次修改 ${dirtyEntries.length} 筆體重` });
+      renderAll();
+      showToast(`已一次儲存 ${dirtyEntries.length} 筆修改！`);
+    });
+
+    els.batchDeleteSelectedBtn.addEventListener("click", () => {
+      const count = batchDeleteSelectedIds.size;
+      if (count === 0) return;
+      if (!confirm(`確定要一次刪除已勾選的 ${count} 筆體重紀錄嗎？`)) return;
+
+      state.records = state.records.filter((r) => !batchDeleteSelectedIds.has(r.id));
+      for (const rid of batchDeleteSelectedIds) {
+        batchEditDrafts.delete(rid);
+      }
+      batchDeleteSelectedIds.clear();
+
+      if (state.records.length === 0) {
+        isBatchEditMode = false;
+      }
+
+      saveState({ pushCloud: true, syncLabel: `批次刪除 ${count} 筆體重` });
+      renderAll();
+      showToast(`已批次刪除 ${count} 筆體重紀錄`);
     });
 
     // Table actions
@@ -2088,13 +2600,14 @@
       reader.readAsText(file);
     });
 
-    // Refresh from cloud when returning to tab (never interrupts active push)
+    // Refresh from cloud when returning to tab (never interrupts active push or batch edit)
     document.addEventListener("visibilitychange", () => {
       if (
         document.visibilityState === "visible" &&
         isCloudConfigured() &&
         !isPushingCloud &&
         !pendingCloudPush &&
+        !isBatchEditMode &&
         Date.now() - lastPullMs > 15000
       ) {
         pullFromCloud({ silent: true });
@@ -2131,7 +2644,9 @@
   async function init() {
     loadSyncConfig();
     loadState();
-    els.recordDateInput.value = getNowTaiwanDateTimeLocal();
+    const nowTw = getNowTaiwanDateTimeLocal();
+    els.recordDateInput.value = nowTw;
+    els.batchDateInput.value = nowTw;
     bindEvents();
     renderAll();
 

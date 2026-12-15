@@ -589,11 +589,242 @@ a:hover {
 
 .card-header-compact {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 14px;
   flex-wrap: wrap;
+}
+
+.record-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mini-segmented {
+  display: inline-flex;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 3px;
+  gap: 3px;
+}
+
+.mini-seg-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mini-seg-btn:hover {
+  color: var(--text-main);
+}
+
+.mini-seg-btn.active {
+  background: #ffffff;
+  color: var(--accent-text);
+  box-shadow: 0 1px 3px rgba(138, 108, 28, 0.12);
+}
+
+/* Batch Add Multiple Parrots Form */
+.batch-weight-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.batch-shared-bar {
+  display: grid;
+  grid-template-columns: 1.1fr 1.4fr;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+}
+
+.batch-parrot-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.batch-parrot-row {
+  display: grid;
+  grid-template-columns: 1.3fr 0.9fr 1.3fr;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: #ffffff;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.batch-parrot-row.filled {
+  border-color: var(--primary-border);
+  background: #fffdf0;
+}
+
+.batch-parrot-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.batch-parrot-identity img {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--parrot-color, var(--border));
+  flex-shrink: 0;
+}
+
+.batch-parrot-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.batch-parrot-name {
+  font-weight: 700;
+  font-size: 0.94rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-parrot-last {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.batch-parrot-row input[type="number"],
+.batch-parrot-row input[type="text"] {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  font-size: 0.9rem;
+}
+
+.batch-parrot-row .input-with-unit input {
+  padding-right: 28px;
+}
+
+.batch-parrot-row input:focus {
+  outline: none;
+  border-color: var(--primary-border);
+  box-shadow: 0 0 0 3px rgba(246, 206, 85, 0.3);
+}
+
+.batch-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+/* Batch Edit Toolbar & Inline Table Inputs */
+.batch-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  background: #fff6cf;
+  border: 1px solid #ebd37d;
+}
+
+.batch-edit-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+  color: #5c4410;
+}
+
+.batch-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.weight-table tr.row-dirty {
+  background: #fff9db;
+}
+
+.weight-table tr.row-dirty:hover {
+  background: #fff4c2;
+}
+
+.inline-edit-input,
+.inline-edit-select {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: #ffffff;
+  font-size: 0.84rem;
+  color: var(--text-main);
+}
+
+.inline-edit-input:focus,
+.inline-edit-select:focus {
+  outline: none;
+  border-color: var(--primary-border);
+  box-shadow: 0 0 0 2.5px rgba(246, 206, 85, 0.35);
+}
+
+.inline-edit-date {
+  min-width: 178px;
+}
+
+.inline-edit-parrot {
+  min-width: 112px;
+  max-width: 160px;
+}
+
+.inline-edit-weight {
+  width: 88px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.inline-edit-note {
+  width: 100%;
+  min-width: 130px;
+}
+
+.batch-check-col {
+  width: 36px;
+  text-align: center;
+}
+
+.batch-check-col input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent-text);
+  cursor: pointer;
 }
 
 /* Quick Weight Record Form */
@@ -1597,6 +1828,13 @@ a:hover {
   .form-actions {
     grid-column: 1 / -1;
     justify-content: flex-end;
+  }
+}
+
+@media (max-width: 720px) {
+  .batch-shared-bar,
+  .batch-parrot-row {
+    grid-template-columns: 1fr;
   }
 }
 

@@ -81,9 +81,17 @@
     <!-- Quick Record Weight Bar -->
     <section class="card record-card" aria-labelledby="recordHeading">
       <div class="card-header-compact">
-        <h2 id="recordHeading">快速記錄體重</h2>
+        <div class="record-title-row">
+          <h2 id="recordHeading">快速記錄體重</h2>
+          <div class="mini-segmented" role="tablist" aria-label="記錄模式切換">
+            <button type="button" class="mini-seg-btn active" data-record-mode="single" role="tab" aria-selected="true">單筆新增</button>
+            <button type="button" class="mini-seg-btn" data-record-mode="batch" role="tab" aria-selected="false">⚡ 批次新增（多隻）</button>
+          </div>
+        </div>
         <span class="muted-text" id="recordFormHint">選擇鸚鵡並輸入今日克數</span>
       </div>
+
+      <!-- Single Record Form -->
       <form id="weightForm" class="weight-form">
         <input type="hidden" id="editingRecordId" value="" />
         <div class="form-field field-parrot">
@@ -114,6 +122,35 @@
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" id="saveRecordBtn">新增紀錄</button>
           <button type="button" class="btn btn-ghost hidden" id="cancelEditRecordBtn">取消編輯</button>
+        </div>
+      </form>
+
+      <!-- Batch Add Multiple Parrots Form -->
+      <form id="batchWeightForm" class="batch-weight-form hidden">
+        <div class="batch-shared-bar">
+          <div class="form-field">
+            <div class="label-with-action">
+              <label for="batchDateInput">共用量測日期與時間</label>
+              <button type="button" class="btn-now-time" id="setBatchNowTaiwanBtn" title="自動填入現在的台灣時間 (UTC+8)">🕒 現在時間</button>
+            </div>
+            <input type="datetime-local" id="batchDateInput" required />
+          </div>
+          <div class="form-field">
+            <label for="batchSharedNoteInput">共用備註（選填，可於下方各別覆寫）</label>
+            <input type="text" id="batchSharedNoteInput" maxlength="60" placeholder="例如：早晨飯前量測" />
+          </div>
+        </div>
+
+        <div class="batch-parrot-rows" id="batchParrotRows">
+          <!-- Rendered dynamically with one row per parrot -->
+        </div>
+
+        <div class="batch-form-footer">
+          <span class="muted-text" id="batchFilledSummary">已填寫 0 隻鸚鵡（留空的鳥不會新增紀錄）</span>
+          <div class="form-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="clearBatchInputsBtn">清空輸入</button>
+            <button type="submit" class="btn btn-primary" id="saveBatchRecordsBtn" disabled>批次新增紀錄</button>
+          </div>
         </div>
       </form>
     </section>
@@ -196,12 +233,26 @@
               <option value="weight-desc">體重：由重到輕</option>
               <option value="weight-asc">體重：由輕到重</option>
             </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="toggleBatchEditBtn">✏️ 批次編輯</button>
+          </div>
+        </div>
+
+        <!-- Batch Edit Action Toolbar -->
+        <div class="batch-edit-bar hidden" id="batchEditBar">
+          <div class="batch-edit-info">
+            <span class="sample-badge">批次編輯中</span>
+            <span id="batchEditStatusText">可直接修改下方多筆日期時間、鸚鵡、體重與備註，改完按右側「儲存全部修改」。</span>
+          </div>
+          <div class="batch-edit-actions">
+            <button type="button" class="btn btn-danger-ghost btn-sm hidden" id="batchDeleteSelectedBtn">🗑️ 刪除已勾選 (0)</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="cancelBatchEditBtn">取消</button>
+            <button type="button" class="btn btn-primary btn-sm" id="saveBatchEditBtn">💾 儲存全部修改</button>
           </div>
         </div>
 
         <div class="table-wrap" id="listTableWrap">
-          <table class="weight-table">
-            <thead>
+          <table class="weight-table" id="weightTable">
+            <thead id="weightTableHead">
               <tr>
                 <th>日期時間</th>
                 <th>鸚鵡</th>
@@ -275,6 +326,7 @@
           <button type="button" class="btn btn-danger-ghost hidden" id="deleteParrotInModalBtn">刪除此鸚鵡</button>
           <div class="modal-footer-right">
             <button type="button" class="btn btn-ghost" id="cancelParrotModalBtn">取消</button>
+            <button type="button" class="btn btn-secondary hidden" id="saveAndAddAnotherParrotBtn">儲存並新增下一隻</button>
             <button type="submit" class="btn btn-primary" id="saveParrotBtn">儲存鸚鵡</button>
           </div>
         </div>
