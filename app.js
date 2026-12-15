@@ -15,6 +15,14 @@
     "#8e54b5", // Plum Purple
     "#1b998b", // Teal Feather
     "#b5533c", // Terracotta
+    "#5a8f29", // Apple Leaf Green
+    "#3b5bdb", // Royal Indigo
+    "#e64980", // Rose Coral
+    "#6c757d", // Slate Gray
+    "#a66321", // Cinnamon Brown
+    "#0c8599", // Ocean Cyan
+    "#d9480f", // Sunset Vermilion
+    "#5f3dc4", // Deep Violet
   ];
 
   // App State
@@ -155,6 +163,7 @@
     parrotNameInput: document.getElementById("parrotNameInput"),
     parrotSpeciesInput: document.getElementById("parrotSpeciesInput"),
     colorSwatches: document.getElementById("colorSwatches"),
+    colorSwatchHint: document.getElementById("colorSwatchHint"),
     deleteParrotInModalBtn: document.getElementById("deleteParrotInModalBtn"),
     saveAndAddAnotherParrotBtn: document.getElementById("saveAndAddAnotherParrotBtn"),
 
@@ -1759,12 +1768,53 @@
   }
 
   // ==================== Modals ====================
+  function getUsedColorMap(excludeParrotId = "") {
+    const map = new Map();
+    for (const p of state.parrots) {
+      if (excludeParrotId && p.id === excludeParrotId) continue;
+      if (p.color) {
+        map.set(String(p.color).trim().toLowerCase(), p.name);
+      }
+    }
+    return map;
+  }
+
   function renderColorSwatches() {
-    els.colorSwatches.innerHTML = PALETTE.map(
-      (hex) => `
-      <button type="button" class="color-swatch ${hex === modalSelectedColor ? "selected" : ""}" style="background: ${hex};" data-color="${hex}" role="radio" aria-checked="${hex === modalSelectedColor}" aria-label="選擇顏色 ${hex}"></button>
-    `
-    ).join("");
+    const editId = els.editingParrotId.value;
+    const usedMap = getUsedColorMap(editId);
+
+    // Ensure currently edited parrot's color is included even if it was a legacy color outside PALETTE
+    const swatchColors = PALETTE.slice();
+    if (
+      modalSelectedColor &&
+      !swatchColors.some((c) => c.toLowerCase() === modalSelectedColor.toLowerCase())
+    ) {
+      swatchColors.unshift(modalSelectedColor);
+    }
+
+    els.colorSwatches.innerHTML = swatchColors
+      .map((hex) => {
+        const lower = hex.toLowerCase();
+        const usedByName = usedMap.get(lower);
+        const isUsed = Boolean(usedByName);
+        const isSelected = !isUsed && lower === String(modalSelectedColor || "").toLowerCase();
+        const label = isUsed ? `顏色 ${hex}（已被「${usedByName}」使用）` : `選擇顏色 ${hex}`;
+        return `
+      <button type="button" class="color-swatch ${isSelected ? "selected" : ""} ${isUsed ? "used" : ""}" style="background: ${hex};" data-color="${hex}" role="radio" aria-checked="${isSelected}" aria-label="${escapeHtml(label)}" title="${isUsed ? `已被「${escapeHtml(usedByName)}」使用` : ""}" ${isUsed ? "disabled" : ""}></button>
+    `;
+      })
+      .join("");
+
+    if (els.colorSwatchHint) {
+      const availableCount = swatchColors.filter((c) => !usedMap.has(c.toLowerCase())).length;
+      if (availableCount === 0) {
+        els.colorSwatchHint.textContent = "目前所有代表色皆已被使用。";
+      } else if (usedMap.size > 0) {
+        els.colorSwatchHint.textContent = `斜線標記為其他鸚鵡已使用的顏色（尚餘 ${availableCount} 色可選）。`;
+      } else {
+        els.colorSwatchHint.textContent = "";
+      }
+    }
   }
 
   function updateModalAvatarPreview() {
@@ -1782,7 +1832,13 @@
       els.editingParrotId.value = parrot.id;
       els.parrotNameInput.value = parrot.name;
       els.parrotSpeciesInput.value = parrot.species || "";
-      modalSelectedColor = parrot.color || PALETTE[0];
+      const usedMap = getUsedColorMap(parrot.id);
+      const currentColor = parrot.color || PALETTE[0];
+      if (!usedMap.has(currentColor.toLowerCase())) {
+        modalSelectedColor = currentColor;
+      } else {
+        modalSelectedColor = PALETTE.find((c) => !usedMap.has(c.toLowerCase())) || "";
+      }
       modalDraftAvatar = parrot.avatar || null;
       els.deleteParrotInModalBtn.classList.remove("hidden");
       els.saveAndAddAnotherParrotBtn.classList.add("hidden");
@@ -1791,8 +1847,8 @@
       els.editingParrotId.value = "";
       els.parrotNameInput.value = "";
       els.parrotSpeciesInput.value = "";
-      const used = new Set(state.parrots.map((p) => p.color));
-      modalSelectedColor = PALETTE.find((c) => !used.has(c)) || PALETTE[state.parrots.length % PALETTE.length];
+      const usedMap = getUsedColorMap("");
+      modalSelectedColor = PALETTE.find((c) => !usedMap.has(c.toLowerCase())) || "";
       modalDraftAvatar = null;
       els.deleteParrotInModalBtn.classList.add("hidden");
       els.saveAndAddAnotherParrotBtn.classList.remove("hidden");
@@ -2278,7 +2334,7 @@
 
     els.colorSwatches.addEventListener("click", (e) => {
       const btn = e.target.closest(".color-swatch");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       modalSelectedColor = btn.dataset.color;
       renderColorSwatches();
       updateModalAvatarPreview();
@@ -2326,6 +2382,16 @@
       }
 
       const editId = els.editingParrotId.value;
+      const usedMap = getUsedColorMap(editId);
+      if (!modalSelectedColor) {
+        showToast("目前沒有可用的代表色，請先調整其他鸚鵡的顏色", true);
+        return;
+      }
+      const conflictName = usedMap.get(modalSelectedColor.toLowerCase());
+      if (conflictName) {
+        showToast(`此顏色已被「${conflictName}」使用，請選擇其他代表色`, true);
+        return;
+      }
       let syncLabel = "";
       if (editId) {
         const parrot = getParrotById(editId);
@@ -2375,6 +2441,16 @@
 
     els.deleteParrotInModalBtn.addEventListener("click", () => {
       const editId = els.editingParrotId.value;
+      const usedMap = getUsedColorMap(editId);
+      if (!modalSelectedColor) {
+        showToast("目前沒有可用的代表色，請先調整其他鸚鵡的顏色", true);
+        return;
+      }
+      const conflictName = usedMap.get(modalSelectedColor.toLowerCase());
+      if (conflictName) {
+        showToast(`此顏色已被「${conflictName}」使用，請選擇其他代表色`, true);
+        return;
+      }
       const parrot = getParrotById(editId);
       if (!parrot) return;
       const recCount = state.records.filter((r) => r.parrotId === editId).length;

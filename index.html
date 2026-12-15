@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261215c" />
+  <link rel="stylesheet" href="styles.css?v=20261215d" />
 </head>
 <body>
   <div class="app-shell">
@@ -358,8 +358,9 @@
         </div>
 
         <div class="form-field">
-          <label>代表色（折線圖顏色與頭像外框）</label>
+          <label>代表色（折線圖顏色與頭像外框，已使用的顏色無法重複選擇）</label>
           <div class="color-swatches" id="colorSwatches" role="radiogroup" aria-label="選擇代表色"></div>
+          <p class="field-hint" id="colorSwatchHint"></p>
         </div>
 
         <div class="modal-footer">
@@ -473,6 +474,6 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="app.js?v=20261215c"></script>
+  <script src="app.js?v=20261215d"></script>
 </body>
 </html>
