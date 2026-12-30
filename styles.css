@@ -22,6 +22,9 @@
   --positive-soft: #e6f5ec;
   --negative: #c45736;
   --negative-soft: #fdece6;
+  --milk: #1f6591;
+  --milk-soft: #e9f4fc;
+  --milk-border: #94c7e8;
 
   --shadow-sm: 0 2px 6px rgba(138, 108, 28, 0.06);
   --shadow-md: 0 8px 22px rgba(138, 108, 28, 0.09);
@@ -659,8 +662,9 @@ a:hover {
 
 .batch-shared-bar {
   display: grid;
-  grid-template-columns: 1.1fr 1.4fr;
+  grid-template-columns: 1.15fr 1.25fr auto;
   gap: 12px;
+  align-items: end;
   padding: 12px 14px;
   border-radius: var(--radius-md);
   background: var(--bg-page);
@@ -675,7 +679,7 @@ a:hover {
 
 .batch-parrot-row {
   display: grid;
-  grid-template-columns: 1.3fr 0.9fr 1.3fr;
+  grid-template-columns: 1.25fr 0.85fr 1.1fr auto;
   gap: 10px;
   align-items: center;
   padding: 10px 12px;
@@ -688,6 +692,193 @@ a:hover {
 .batch-parrot-row.filled {
   border-color: var(--primary-border);
   background: #fffdf0;
+}
+
+.batch-parrot-row.filled.is-milk {
+  border-color: var(--milk-border);
+  background: #f5fafe;
+}
+
+/* Post-Milk Toggle Pill & Badges */
+.milk-toggle-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.milk-toggle-pill.compact {
+  height: 38px;
+  padding: 0 11px;
+  font-size: 0.8rem;
+}
+
+.milk-toggle-pill input[type="checkbox"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.milk-toggle-pill:hover {
+  border-color: var(--milk-border);
+  background: #f4f9fd;
+  color: var(--milk);
+}
+
+.milk-toggle-pill.active {
+  background: var(--milk-soft);
+  border-color: var(--milk-border);
+  color: var(--milk);
+  box-shadow: 0 0 0 2px rgba(148, 199, 232, 0.25);
+}
+
+.milk-toggle-pill:has(input:focus-visible) {
+  outline: 2px solid var(--milk);
+  outline-offset: 2px;
+}
+
+.milk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--milk-soft);
+  border: 1px solid rgba(148, 199, 232, 0.7);
+  color: var(--milk);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.milk-delta-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+/* List Category Tabs (All / Normal / Milk Feeding Section) */
+.list-type-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.list-type-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.type-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-page);
+  color: var(--text-secondary);
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.type-tab-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-main);
+}
+
+.type-tab-btn.active {
+  background: #ffffff;
+  border-color: var(--primary-border);
+  color: var(--accent-text);
+  box-shadow: 0 1px 4px rgba(138, 108, 28, 0.1);
+}
+
+.type-tab-btn.type-tab-milk.active {
+  background: var(--milk-soft);
+  border-color: var(--milk-border);
+  color: var(--milk);
+  box-shadow: 0 1px 4px rgba(31, 101, 145, 0.12);
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(59, 47, 19, 0.08);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.type-tab-btn.type-tab-milk.active .tab-count {
+  background: rgba(31, 101, 145, 0.14);
+}
+
+.list-type-hint {
+  font-size: 0.8rem;
+  color: var(--milk);
+}
+
+.weight-table tr.row-milk {
+  background: #f8fcff;
+}
+
+.weight-table tr.row-milk:hover {
+  background: #eff7fd;
+}
+
+.inline-milk-cell {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.inline-milk-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.inline-milk-toggle input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--milk);
+  cursor: pointer;
+}
+
+.inline-milk-toggle.checked {
+  color: var(--milk);
 }
 
 .batch-parrot-identity {
@@ -887,7 +1078,7 @@ a:hover {
 /* Quick Weight Record Form */
 .weight-form {
   display: grid;
-  grid-template-columns: 1.35fr 1.35fr 0.8fr 1.15fr auto;
+  grid-template-columns: 1.25fr 1.3fr 0.78fr 1.05fr auto auto;
   gap: 12px;
   align-items: end;
 }
@@ -2010,15 +2201,17 @@ a:hover {
 }
 
 /* Responsive */
-@media (max-width: 1040px) {
+@media (max-width: 1120px) {
   .weight-form {
     grid-template-columns: 1fr 1fr;
   }
   .field-note {
     grid-column: 1 / -1;
   }
+  .field-milk {
+    align-items: flex-start;
+  }
   .form-actions {
-    grid-column: 1 / -1;
     justify-content: flex-end;
   }
 }

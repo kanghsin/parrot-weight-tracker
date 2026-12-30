@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261215d" />
+  <link rel="stylesheet" href="styles.css?v=20261230a" />
 </head>
 <body>
   <div class="app-shell">
@@ -126,6 +126,14 @@
           <label for="recordNoteInput">備註（選填）</label>
           <input type="text" id="recordNoteInput" maxlength="60" placeholder="例如：早晨飯前、換羽期..." />
         </div>
+        <div class="form-field field-milk">
+          <label>類型</label>
+          <label class="milk-toggle-pill" id="recordAfterMilkLabel" title="勾選後此筆體重會歸類至喝奶專區，不計入體重折線圖趨勢">
+            <input type="checkbox" id="recordAfterMilkInput" />
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+            <span>喝奶後</span>
+          </label>
+        </div>
         <div class="form-actions">
           <button type="submit" class="btn btn-primary" id="saveRecordBtn">新增紀錄</button>
           <button type="button" class="btn btn-ghost hidden" id="cancelEditRecordBtn">取消編輯</button>
@@ -148,6 +156,14 @@
           <div class="form-field">
             <label for="batchSharedNoteInput">共用備註（選填，可於下方各別覆寫）</label>
             <input type="text" id="batchSharedNoteInput" maxlength="60" placeholder="例如：早晨飯前量測" />
+          </div>
+          <div class="form-field field-batch-milk">
+            <label>整批類型</label>
+            <label class="milk-toggle-pill" id="batchSharedMilkLabel" title="開啟後此批全部勾選為喝奶後，不計入體重趨勢">
+              <input type="checkbox" id="batchSharedMilkInput" />
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+              <span>整批皆喝奶後</span>
+            </label>
           </div>
         </div>
 
@@ -187,7 +203,7 @@
         <div class="card-header">
           <div>
             <h2 id="chartHeading">體重變化折線圖</h2>
-            <p class="muted-text">勾選下方鸚鵡以比較或單獨檢視體重趨勢</p>
+            <p class="muted-text">勾選下方鸚鵡以比較趨勢（已自動排除「喝奶後」體重）</p>
           </div>
           <div class="chart-header-controls">
             <div class="range-pills" role="group" aria-label="時間範圍篩選">
@@ -269,6 +285,23 @@
               <span id="toggleBatchEditLabel">批次編輯</span>
             </button>
           </div>
+        </div>
+
+        <!-- Record Type Filter Tabs (Normal vs Feeding Section) -->
+        <div class="list-type-bar" role="tablist" aria-label="紀錄分類切換">
+          <div class="list-type-tabs">
+            <button type="button" class="type-tab-btn active" data-list-type="all" role="tab" aria-selected="true">
+              全部紀錄 <span class="tab-count" id="tabCountAll">0</span>
+            </button>
+            <button type="button" class="type-tab-btn" data-list-type="normal" role="tab" aria-selected="false">
+              平常體重 <span class="tab-count" id="tabCountNormal">0</span>
+            </button>
+            <button type="button" class="type-tab-btn type-tab-milk" data-list-type="milk" role="tab" aria-selected="false">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+              喝奶專區 <span class="tab-count" id="tabCountMilk">0</span>
+            </button>
+          </div>
+          <span class="list-type-hint hidden" id="milkSectionHint">喝奶專區紀錄不會計入折線圖趨勢，差值為與前次平常體重的比較</span>
         </div>
 
         <!-- Batch Edit Action Toolbar -->
@@ -474,6 +507,6 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="app.js?v=20261215d"></script>
+  <script src="app.js?v=20261230a"></script>
 </body>
 </html>

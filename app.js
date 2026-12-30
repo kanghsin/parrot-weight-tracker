@@ -3,6 +3,7 @@
 
   const STORAGE_KEY = "parrot_weight_tracker_v1";
   const SYNC_CONFIG_KEY = "parrot_weight_tracker_sync_v1";
+  const MILK_NOTE_TAG = "[喝奶後]";
   const DEFAULT_CLOUD_URL =
     "https://script.google.com/macros/s/AKfycbz_T4k-Ld--jXWKJKOfphpTYOzdNMgnIscwtvjNdZ3C_BOWNPsk7MJu2JufseH_fY2O/exec";
 
@@ -33,6 +34,7 @@
     chartRange: "all", // "7" | "30" | "90" | "all"
     viewMode: "both", // "both" | "chart" | "list"
     listFilterParrotId: "all",
+    listTypeFilter: "all", // "all" | "normal" | "milk"
     listSort: "date-desc",
     isSampleData: false,
     sampleBannerDismissed: false,
@@ -96,6 +98,8 @@
     setNowTaiwanBtn: document.getElementById("setNowTaiwanBtn"),
     recordWeightInput: document.getElementById("recordWeightInput"),
     recordNoteInput: document.getElementById("recordNoteInput"),
+    recordAfterMilkInput: document.getElementById("recordAfterMilkInput"),
+    recordAfterMilkLabel: document.getElementById("recordAfterMilkLabel"),
     saveRecordBtn: document.getElementById("saveRecordBtn"),
     cancelEditRecordBtn: document.getElementById("cancelEditRecordBtn"),
 
@@ -103,6 +107,8 @@
     batchDateInput: document.getElementById("batchDateInput"),
     setBatchNowTaiwanBtn: document.getElementById("setBatchNowTaiwanBtn"),
     batchSharedNoteInput: document.getElementById("batchSharedNoteInput"),
+    batchSharedMilkInput: document.getElementById("batchSharedMilkInput"),
+    batchSharedMilkLabel: document.getElementById("batchSharedMilkLabel"),
     batchParrotRows: document.getElementById("batchParrotRows"),
     batchFilledSummary: document.getElementById("batchFilledSummary"),
     clearBatchInputsBtn: document.getElementById("clearBatchInputsBtn"),
@@ -133,6 +139,11 @@
     listSummaryText: document.getElementById("listSummaryText"),
     listParrotFilter: document.getElementById("listParrotFilter"),
     listSortSelect: document.getElementById("listSortSelect"),
+    listTypeButtons: document.querySelectorAll("[data-list-type]"),
+    tabCountAll: document.getElementById("tabCountAll"),
+    tabCountNormal: document.getElementById("tabCountNormal"),
+    tabCountMilk: document.getElementById("tabCountMilk"),
+    milkSectionHint: document.getElementById("milkSectionHint"),
     toggleBatchEditBtn: document.getElementById("toggleBatchEditBtn"),
     toggleBatchEditLabel: document.getElementById("toggleBatchEditLabel"),
     batchEditBar: document.getElementById("batchEditBar"),
@@ -588,11 +599,40 @@
     return data;
   }
 
+  // Post-milk tag helper: embeds "[喝奶後]" into cloud note so existing Apps Script deployments sync without redeploy!
+  function parseMilkFromNote(rawNote, explicitAfterMilk) {
+    const str = String(rawNote || "").trim();
+    const hasTag = /^\[喝奶後\]\s*/.test(str);
+    const cleanNote = hasTag ? str.replace(/^\[喝奶後\]\s*/, "").trim() : str;
+    return {
+      afterMilk: Boolean(explicitAfterMilk) || hasTag,
+      cleanNote,
+    };
+  }
+
+  function serializeRecordForCloud(r) {
+    const cleanNote = String(r.note || "").trim();
+    const cloudNote = r.afterMilk
+      ? cleanNote
+        ? `${MILK_NOTE_TAG} ${cleanNote}`
+        : MILK_NOTE_TAG
+      : cleanNote;
+    return {
+      id: r.id,
+      parrotId: r.parrotId,
+      date: r.date,
+      weight: r.weight,
+      note: cloudNote,
+      afterMilk: Boolean(r.afterMilk),
+      createdAt: r.createdAt || 0,
+    };
+  }
+
   async function pushCloudState(url, token) {
     const body = JSON.stringify({
       token: token || "",
       parrots: state.parrots,
-      records: state.records,
+      records: state.records.map(serializeRecordForCloud),
     });
 
     const res = await fetch(url, {
@@ -677,14 +717,18 @@
     if (!Array.isArray(rawRecords)) return [];
     return rawRecords
       .filter((r) => r && r.id && r.parrotId && Number(r.weight) > 0)
-      .map((r) => ({
-        id: String(r.id).trim(),
-        parrotId: String(r.parrotId).trim(),
-        date: normalizeStoredDate(r.date),
-        weight: Math.round(Number(r.weight) * 10) / 10,
-        note: String(r.note || ""),
-        createdAt: Number(r.createdAt) || 0,
-      }));
+      .map((r) => {
+        const parsedMilk = parseMilkFromNote(r.note, r.afterMilk);
+        return {
+          id: String(r.id).trim(),
+          parrotId: String(r.parrotId).trim(),
+          date: normalizeStoredDate(r.date),
+          weight: Math.round(Number(r.weight) * 10) / 10,
+          note: parsedMilk.cleanNote,
+          afterMilk: parsedMilk.afterMilk,
+          createdAt: Number(r.createdAt) || 0,
+        };
+      });
   }
 
   function applyCloudDataToLocal(cloudData) {
@@ -902,23 +946,50 @@
       .sort(compareRecordsByDateAsc);
   }
 
+  function getNormalChronologicalRecordsForParrot(parrotId) {
+    return state.records
+      .filter((r) => r.parrotId === parrotId && !r.afterMilk)
+      .sort(compareRecordsByDateAsc);
+  }
+
   function computeRecordDeltas() {
     const deltaMap = new Map();
     for (const parrot of state.parrots) {
       const sorted = getChronologicalRecordsForParrot(parrot.id);
-      for (let i = 0; i < sorted.length; i++) {
-        if (i === 0) {
-          deltaMap.set(sorted[i].id, null);
+      let lastNormalWeight = null;
+      for (const rec of sorted) {
+        if (rec.afterMilk) {
+          const diffFromNormal =
+            lastNormalWeight === null
+              ? null
+              : Math.round((Number(rec.weight) - Number(lastNormalWeight)) * 10) / 10;
+          deltaMap.set(rec.id, { isMilk: true, delta: diffFromNormal });
         } else {
-          const diff = Math.round((Number(sorted[i].weight) - Number(sorted[i - 1].weight)) * 10) / 10;
-          deltaMap.set(sorted[i].id, diff);
+          const diff =
+            lastNormalWeight === null
+              ? null
+              : Math.round((Number(rec.weight) - Number(lastNormalWeight)) * 10) / 10;
+          deltaMap.set(rec.id, { isMilk: false, delta: diff });
+          lastNormalWeight = Number(rec.weight);
         }
       }
     }
     return deltaMap;
   }
 
-  function renderDeltaBadge(delta) {
+  function renderDeltaBadge(deltaInfo) {
+    // Support both raw number (from parrot summary card) and { isMilk, delta } object
+    const isMilk = Boolean(deltaInfo && typeof deltaInfo === "object" && deltaInfo.isMilk);
+    const delta =
+      deltaInfo && typeof deltaInfo === "object" ? deltaInfo.delta : deltaInfo;
+
+    if (isMilk) {
+      const gainText =
+        delta !== null && delta !== undefined
+          ? ` · 較平常 ${delta > 0 ? "+" : ""}${formatWeight(delta)} g`
+          : "";
+      return `<span class="milk-badge" title="喝奶後體重（不計入折線圖趨勢）">喝奶後${gainText}</span>`;
+    }
     if (delta === null || delta === undefined) {
       return `<span class="delta-badge delta-flat">首次紀錄</span>`;
     }
@@ -942,9 +1013,9 @@
     const fragments = [];
 
     for (const parrot of state.parrots) {
-      const records = getChronologicalRecordsForParrot(parrot.id);
-      const latest = records.length > 0 ? records[records.length - 1] : null;
-      const prev = records.length > 1 ? records[records.length - 2] : null;
+      const normalRecords = getNormalChronologicalRecordsForParrot(parrot.id);
+      const latest = normalRecords.length > 0 ? normalRecords[normalRecords.length - 1] : null;
+      const prev = normalRecords.length > 1 ? normalRecords[normalRecords.length - 2] : null;
       const delta = latest && prev ? Math.round((Number(latest.weight) - Number(prev.weight)) * 10) / 10 : null;
       const avatarSrc = getParrotAvatarSrc(parrot);
 
@@ -1050,19 +1121,24 @@
 
     els.batchParrotRows.innerHTML = state.parrots
       .map((parrot) => {
-        const records = getChronologicalRecordsForParrot(parrot.id);
-        const latest = records.length > 0 ? records[records.length - 1] : null;
+        const normalRecords = getNormalChronologicalRecordsForParrot(parrot.id);
+        const latest = normalRecords.length > 0 ? normalRecords[normalRecords.length - 1] : null;
         const avatarSrc = getParrotAvatarSrc(parrot);
-        const draft = batchAddDrafts.get(parrot.id) || { weightStr: "", note: "" };
+        const draft = batchAddDrafts.get(parrot.id) || {
+          weightStr: "",
+          note: "",
+          afterMilk: Boolean(els.batchSharedMilkInput.checked),
+        };
         const isFilled = String(draft.weightStr || "").trim() !== "";
+        const isMilk = Boolean(draft.afterMilk);
         const lastLabel = latest
-          ? `上次 ${formatWeight(latest.weight)} g`
+          ? `上次平常 ${formatWeight(latest.weight)} g`
           : parrot.species
           ? parrot.species
-          : "尚無體重紀錄";
+          : "尚無平常體重";
 
         return `
-          <div class="batch-parrot-row ${isFilled ? "filled" : ""}" data-batch-parrot-id="${escapeHtml(parrot.id)}" style="--parrot-color: ${escapeHtml(parrot.color)};">
+          <div class="batch-parrot-row ${isFilled ? "filled" : ""} ${isMilk ? "is-milk" : ""}" data-batch-parrot-id="${escapeHtml(parrot.id)}" style="--parrot-color: ${escapeHtml(parrot.color)};">
             <div class="batch-parrot-identity">
               <img src="${avatarSrc}" alt="${escapeHtml(parrot.name)}" />
               <div class="batch-parrot-meta">
@@ -1075,6 +1151,11 @@
               <span class="unit-label">g</span>
             </div>
             <input type="text" maxlength="60" data-batch-field="note" data-parrot-id="${escapeHtml(parrot.id)}" value="${escapeHtml(draft.note)}" placeholder="個別備註（選填）" aria-label="${escapeHtml(parrot.name)} 備註" />
+            <label class="milk-toggle-pill compact ${isMilk ? "active" : ""}" title="勾選代表此隻為喝奶後體重，不計入折線圖趨勢">
+              <input type="checkbox" data-batch-field="afterMilk" data-parrot-id="${escapeHtml(parrot.id)}" ${isMilk ? "checked" : ""} />
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+              <span>喝奶後</span>
+            </label>
           </div>
         `;
       })
@@ -1155,6 +1236,7 @@
     const origDate = toDateTimeLocalInputValue(rec.date);
     const origWeight = String(rec.weight);
     const origNote = rec.note || "";
+    const origMilk = Boolean(rec.afterMilk);
     const curWeightNum = parseFloat(draft.weightStr);
     const weightChanged = Number.isFinite(curWeightNum)
       ? Math.round(curWeightNum * 10) / 10 !== Math.round(Number(rec.weight) * 10) / 10
@@ -1163,6 +1245,7 @@
       draft.date !== origDate ||
       draft.parrotId !== rec.parrotId ||
       weightChanged ||
+      Boolean(draft.afterMilk) !== origMilk ||
       String(draft.note || "").trim() !== origNote
     );
   }
@@ -1204,6 +1287,7 @@
         date: toDateTimeLocalInputValue(rec.date),
         parrotId: rec.parrotId,
         weightStr: String(rec.weight),
+        afterMilk: Boolean(rec.afterMilk),
         note: rec.note || "",
       });
     }
@@ -1219,9 +1303,28 @@
 
   function renderWeightList() {
     const deltaMap = computeRecordDeltas();
-    let rows = state.records.filter((r) => {
+    const parrotScoped = state.records.filter((r) => {
       if (!getParrotById(r.parrotId)) return false;
       if (state.listFilterParrotId !== "all" && r.parrotId !== state.listFilterParrotId) return false;
+      return true;
+    });
+
+    const normalCount = parrotScoped.filter((r) => !r.afterMilk).length;
+    const milkCount = parrotScoped.filter((r) => r.afterMilk).length;
+    els.tabCountAll.textContent = String(parrotScoped.length);
+    els.tabCountNormal.textContent = String(normalCount);
+    els.tabCountMilk.textContent = String(milkCount);
+
+    els.listTypeButtons.forEach((btn) => {
+      const active = btn.dataset.listType === state.listTypeFilter;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    els.milkSectionHint.classList.toggle("hidden", state.listTypeFilter !== "milk");
+
+    let rows = parrotScoped.filter((r) => {
+      if (state.listTypeFilter === "normal") return !r.afterMilk;
+      if (state.listTypeFilter === "milk") return Boolean(r.afterMilk);
       return true;
     });
 
@@ -1240,7 +1343,13 @@
       }
     });
 
-    els.listSummaryText.textContent = `共 ${rows.length} 筆紀錄`;
+    const summaryPrefix =
+      state.listTypeFilter === "milk"
+        ? "喝奶專區共"
+        : state.listTypeFilter === "normal"
+        ? "平常體重共"
+        : "共";
+    els.listSummaryText.textContent = `${summaryPrefix} ${rows.length} 筆紀錄`;
     els.toggleBatchEditBtn.classList.toggle("hidden", rows.length === 0 || isBatchEditMode);
     els.batchEditBar.classList.toggle("hidden", !isBatchEditMode);
 
@@ -1251,10 +1360,13 @@
       }
       els.listTableWrap.classList.add("hidden");
       els.listEmptyState.classList.remove("hidden");
-      els.listEmptyMessage.textContent =
-        state.parrots.length === 0
-          ? "請先新增鸚鵡，再開始記錄體重！"
-          : "此篩選條件下還沒有體重紀錄，在上方輸入第一筆體重吧！";
+      if (state.parrots.length === 0) {
+        els.listEmptyMessage.textContent = "請先新增鸚鵡，再開始記錄體重！";
+      } else if (state.listTypeFilter === "milk") {
+        els.listEmptyMessage.textContent = "目前還沒有喝奶後紀錄，記錄體重時勾選「喝奶後」就會顯示在這裡！";
+      } else {
+        els.listEmptyMessage.textContent = "此篩選條件下還沒有體重紀錄，在上方輸入第一筆體重吧！";
+      }
       return;
     }
 
@@ -1269,6 +1381,7 @@
           <th>日期時間</th>
           <th>鸚鵡</th>
           <th class="num-col">體重 (g)</th>
+          <th class="inline-milk-cell">喝奶後</th>
           <th>備註</th>
         </tr>
       `;
@@ -1280,6 +1393,7 @@
               date: toDateTimeLocalInputValue(rec.date),
               parrotId: rec.parrotId,
               weightStr: String(rec.weight),
+              afterMilk: Boolean(rec.afterMilk),
               note: rec.note || "",
             });
           }
@@ -1294,7 +1408,7 @@
             .join("");
 
           return `
-            <tr class="${dirty ? "row-dirty" : ""}" data-edit-row-id="${escapeHtml(rec.id)}">
+            <tr class="${dirty ? "row-dirty" : ""} ${draft.afterMilk ? "row-milk" : ""}" data-edit-row-id="${escapeHtml(rec.id)}">
               <td class="batch-check-col">
                 <input type="checkbox" data-batch-select-id="${escapeHtml(rec.id)}" ${checked ? "checked" : ""} aria-label="選取此筆紀錄" />
               </td>
@@ -1306,6 +1420,12 @@
               </td>
               <td class="num-col">
                 <input type="number" step="0.1" min="1" max="5000" class="inline-edit-input inline-edit-weight" data-edit-field="weightStr" data-record-id="${escapeHtml(rec.id)}" value="${escapeHtml(draft.weightStr)}" required />
+              </td>
+              <td class="inline-milk-cell">
+                <label class="inline-milk-toggle ${draft.afterMilk ? "checked" : ""}">
+                  <input type="checkbox" data-edit-field="afterMilk" data-record-id="${escapeHtml(rec.id)}" ${draft.afterMilk ? "checked" : ""} />
+                  <span>喝奶後</span>
+                </label>
               </td>
               <td>
                 <input type="text" maxlength="60" class="inline-edit-input inline-edit-note" data-edit-field="note" data-record-id="${escapeHtml(rec.id)}" value="${escapeHtml(draft.note)}" placeholder="備註（選填）" />
@@ -1324,7 +1444,7 @@
         <th>日期時間</th>
         <th>鸚鵡</th>
         <th class="num-col">體重</th>
-        <th class="num-col">與前次變化</th>
+        <th class="num-col">${state.listTypeFilter === "milk" ? "狀態 / 較平常差值" : "與前次變化"}</th>
         <th>備註</th>
         <th class="action-col">操作</th>
       </tr>
@@ -1334,9 +1454,9 @@
       .map((rec) => {
         const parrot = getParrotById(rec.parrotId);
         const avatarSrc = getParrotAvatarSrc(parrot);
-        const delta = deltaMap.get(rec.id);
+        const deltaInfo = deltaMap.get(rec.id);
         return `
-          <tr>
+          <tr class="${rec.afterMilk ? "row-milk" : ""}">
             <td class="date-cell">${escapeHtml(formatDateTimeDisplayText(rec.date))}</td>
             <td>
               <div class="table-parrot-cell">
@@ -1345,7 +1465,7 @@
               </div>
             </td>
             <td class="num-col"><span class="table-weight-val">${formatWeight(rec.weight)} g</span></td>
-            <td class="num-col">${renderDeltaBadge(delta)}</td>
+            <td class="num-col">${renderDeltaBadge(deltaInfo)}</td>
             <td><div class="table-note" title="${escapeHtml(rec.note || "")}">${rec.note ? escapeHtml(rec.note) : '<span class="muted-text">—</span>'}</div></td>
             <td class="action-col">
               <div class="row-actions">
@@ -1508,15 +1628,18 @@
       return;
     }
 
-    // Build valid chronological points (with finite timestamp & weight)
+    // Build valid chronological NORMAL points only (exclude post-milk weights from trend!)
     const rawSelectedPoints = state.records
-      .filter((r) => selectedSet.has(r.parrotId))
+      .filter((r) => selectedSet.has(r.parrotId) && !r.afterMilk)
       .map((r) => ({
         ...r,
         ts: parseDateTimeMs(r.date),
         w: Number(r.weight),
       }))
       .filter((p) => Number.isFinite(p.ts) && Number.isFinite(p.w) && p.w > 0);
+    const selectedMilkCount = state.records.filter(
+      (r) => selectedSet.has(r.parrotId) && r.afterMilk
+    ).length;
 
     let cutoffMs = null;
     if (state.chartRange !== "all" && rawSelectedPoints.length > 0) {
@@ -1544,8 +1667,10 @@
       svg.innerHTML = "";
       els.chartEmptyState.classList.remove("hidden");
       if (state.chartRange !== "all" && rawSelectedPoints.length > 0) {
-        els.chartEmptyMessage.textContent = `所選鸚鵡在近 ${state.chartRange} 天內沒有體重紀錄，但較早之前有 ${rawSelectedPoints.length} 筆紀錄。`;
+        els.chartEmptyMessage.textContent = `所選鸚鵡在近 ${state.chartRange} 天內沒有平常體重紀錄，但較早之前有 ${rawSelectedPoints.length} 筆紀錄。`;
         els.chartShowAllRangeBtn.classList.remove("hidden");
+      } else if (selectedMilkCount > 0) {
+        els.chartEmptyMessage.textContent = `已勾選的鸚鵡目前只有 ${selectedMilkCount} 筆「喝奶後」紀錄（不計入折線圖趨勢）。`;
       } else {
         els.chartEmptyMessage.textContent = "已勾選的鸚鵡目前還沒有體重紀錄。";
       }
@@ -1966,6 +2091,8 @@
     els.recordDateInput.value = getNowTaiwanDateTimeLocal();
     els.recordWeightInput.value = "";
     els.recordNoteInput.value = "";
+    els.recordAfterMilkInput.checked = false;
+    els.recordAfterMilkLabel.classList.remove("active");
     els.saveRecordBtn.textContent = "新增紀錄";
     els.recordFormHint.textContent = "選擇鸚鵡並輸入今日克數";
     els.cancelEditRecordBtn.classList.add("hidden");
@@ -1984,6 +2111,8 @@
     els.recordDateInput.value = toDateTimeLocalInputValue(rec.date);
     els.recordWeightInput.value = rec.weight;
     els.recordNoteInput.value = rec.note || "";
+    els.recordAfterMilkInput.checked = Boolean(rec.afterMilk);
+    els.recordAfterMilkLabel.classList.toggle("active", Boolean(rec.afterMilk));
     els.saveRecordBtn.textContent = "更新紀錄";
     els.recordFormHint.textContent = "正在編輯既有的體重紀錄";
     els.cancelEditRecordBtn.classList.remove("hidden");
@@ -2033,14 +2162,34 @@
       showToast(`已填入現在台灣時間：${formatDateTimeDisplayText(nowTw)}`);
     });
 
+    // Single & Batch post-milk toggle styling
+    els.recordAfterMilkInput.addEventListener("change", () => {
+      els.recordAfterMilkLabel.classList.toggle("active", els.recordAfterMilkInput.checked);
+    });
+
+    els.batchSharedMilkInput.addEventListener("change", () => {
+      const allMilk = els.batchSharedMilkInput.checked;
+      els.batchSharedMilkLabel.classList.toggle("active", allMilk);
+      for (const parrot of state.parrots) {
+        const cur = batchAddDrafts.get(parrot.id) || { weightStr: "", note: "", afterMilk: false };
+        cur.afterMilk = allMilk;
+        batchAddDrafts.set(parrot.id, cur);
+      }
+      renderBatchParrotRows();
+    });
+
     // Batch Add input tracking
     els.batchParrotRows.addEventListener("input", (e) => {
       const target = e.target;
       const field = target.dataset.batchField;
       const parrotId = target.dataset.parrotId;
-      if (!field || !parrotId) return;
+      if (!field || !parrotId || field === "afterMilk") return;
 
-      const cur = batchAddDrafts.get(parrotId) || { weightStr: "", note: "" };
+      const cur = batchAddDrafts.get(parrotId) || {
+        weightStr: "",
+        note: "",
+        afterMilk: Boolean(els.batchSharedMilkInput.checked),
+      };
       if (field === "weight") {
         cur.weightStr = target.value;
         const row = target.closest(".batch-parrot-row");
@@ -2052,9 +2201,25 @@
       updateBatchAddSummary();
     });
 
+    els.batchParrotRows.addEventListener("change", (e) => {
+      const target = e.target;
+      if (target.dataset.batchField !== "afterMilk") return;
+      const parrotId = target.dataset.parrotId;
+      if (!parrotId) return;
+      const cur = batchAddDrafts.get(parrotId) || { weightStr: "", note: "", afterMilk: false };
+      cur.afterMilk = Boolean(target.checked);
+      batchAddDrafts.set(parrotId, cur);
+      const pill = target.closest(".milk-toggle-pill");
+      if (pill) pill.classList.toggle("active", cur.afterMilk);
+      const row = target.closest(".batch-parrot-row");
+      if (row) row.classList.toggle("is-milk", cur.afterMilk);
+    });
+
     els.clearBatchInputsBtn.addEventListener("click", () => {
       batchAddDrafts.clear();
       els.batchSharedNoteInput.value = "";
+      els.batchSharedMilkInput.checked = false;
+      els.batchSharedMilkLabel.classList.remove("active");
       renderBatchParrotRows();
     });
 
@@ -2069,6 +2234,7 @@
 
       const normalizedDate = normalizeStoredDate(rawDate);
       const sharedNote = els.batchSharedNoteInput.value.trim();
+      const defaultMilk = Boolean(els.batchSharedMilkInput.checked);
       const toAdd = [];
 
       for (const parrot of state.parrots) {
@@ -2081,12 +2247,14 @@
           return;
         }
         const individualNote = draft ? String(draft.note || "").trim() : "";
+        const isMilk = draft && typeof draft.afterMilk === "boolean" ? draft.afterMilk : defaultMilk;
         toAdd.push({
           id: generateId("rec"),
           parrotId: parrot.id,
           date: normalizedDate,
           weight: Math.round(w * 10) / 10,
           note: individualNote || sharedNote,
+          afterMilk: isMilk,
           createdAt: Date.now() + toAdd.length,
         });
       }
@@ -2105,6 +2273,8 @@
       state.isSampleData = false;
       batchAddDrafts.clear();
       els.batchSharedNoteInput.value = "";
+      els.batchSharedMilkInput.checked = false;
+      els.batchSharedMilkLabel.classList.remove("active");
       els.batchDateInput.value = getNowTaiwanDateTimeLocal();
 
       saveState({ pushCloud: true, syncLabel: `批次新增 ${toAdd.length} 筆體重` });
@@ -2499,6 +2669,7 @@
 
       const normalizedDate = normalizeStoredDate(rawDate);
       const roundedWeight = Math.round(weight * 10) / 10;
+      const afterMilk = Boolean(els.recordAfterMilkInput.checked);
       const editRecId = els.editingRecordId.value;
       const parrot = getParrotById(parrotId);
       let syncLabel = "";
@@ -2510,6 +2681,7 @@
           rec.date = normalizedDate;
           rec.weight = roundedWeight;
           rec.note = note;
+          rec.afterMilk = afterMilk;
           syncLabel = `更新 ${parrot.name} 體重`;
           showToast("體重紀錄已更新");
         }
@@ -2520,6 +2692,7 @@
           date: normalizedDate,
           weight: roundedWeight,
           note,
+          afterMilk,
           createdAt: Date.now(),
         });
         state.isSampleData = false;
@@ -2527,8 +2700,12 @@
         if (!state.selectedChartParrotIds.includes(parrotId)) {
           state.selectedChartParrotIds.push(parrotId);
         }
-        syncLabel = `新增 ${parrot.name} 體重`;
-        showToast(`已記錄 ${parrot.name}：${formatWeight(roundedWeight)} g`);
+        syncLabel = afterMilk ? `新增 ${parrot.name} 喝奶後體重` : `新增 ${parrot.name} 體重`;
+        showToast(
+          afterMilk
+            ? `已記錄 ${parrot.name}（喝奶後）：${formatWeight(roundedWeight)} g（不計入趨勢）`
+            : `已記錄 ${parrot.name}：${formatWeight(roundedWeight)} g`
+        );
       }
 
       saveState({ pushCloud: true, syncLabel });
@@ -2745,7 +2922,15 @@
       renderLineChart();
     });
 
-    // List filter, sort & batch edit controls
+    // List filter, category tabs (All / Normal / Milk), sort & batch edit controls
+    els.listTypeButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.listTypeFilter = btn.dataset.listType;
+        saveState({ pushCloud: false });
+        renderWeightList();
+      });
+    });
+
     els.listParrotFilter.addEventListener("change", (e) => {
       state.listFilterParrotId = e.target.value;
       saveState({ pushCloud: false });
@@ -2795,7 +2980,7 @@
       const target = e.target;
       const field = target.dataset.editField;
       const recId = target.dataset.recordId;
-      if (!field || !recId) return;
+      if (!field || !recId || field === "afterMilk") return;
 
       const draft = batchEditDrafts.get(recId);
       if (!draft) return;
@@ -2830,11 +3015,18 @@
       if (!field || !recId) return;
       const draft = batchEditDrafts.get(recId);
       if (!draft) return;
-      draft[field] = target.value;
+      if (field === "afterMilk") {
+        draft.afterMilk = Boolean(target.checked);
+        const toggleLabel = target.closest(".inline-milk-toggle");
+        if (toggleLabel) toggleLabel.classList.toggle("checked", draft.afterMilk);
+      } else {
+        draft[field] = target.value;
+      }
       const rec = state.records.find((r) => r.id === recId);
       const tr = target.closest("tr");
       if (tr && rec) {
         tr.classList.toggle("row-dirty", isBatchDraftDirty(rec, draft));
+        if (field === "afterMilk") tr.classList.toggle("row-milk", draft.afterMilk);
       }
       updateBatchEditBarStatus();
     });
@@ -2863,6 +3055,7 @@
           date: normalizeStoredDate(draft.date),
           parrotId: draft.parrotId,
           weight: Math.round(w * 10) / 10,
+          afterMilk: Boolean(draft.afterMilk),
           note: String(draft.note || "").trim(),
         });
       }
@@ -2877,6 +3070,7 @@
         item.rec.date = item.date;
         item.rec.parrotId = item.parrotId;
         item.rec.weight = item.weight;
+        item.rec.afterMilk = item.afterMilk;
         item.rec.note = item.note;
       }
 
